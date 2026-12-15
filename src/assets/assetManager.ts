@@ -1,0 +1,164 @@
+import { createHash } from "crypto";
+import { ValidationError } from "../errors";
+import { stripExif } from "./exif";
+
+export interface AssetRecord {
+	/** Vault source path. */
+	sourcePath: string;
+	/** Final file name, e.g. "foto.a1b2c3d4.jpg". */
+	targetName: string;
+	/** SHA-256 content hash (hex). */
+	hash: string;
+	/** Binary content after EXIF/GPS removal. */
+	content: Uint8Array;
+}
+
+export interface VaultFileResolver {
+	/** All file paths in the vault (any extension), forward slashes, vault-relative. */
+	listAllFiles(): string[];
+}
+
+export interface AssetLookup {
+	/** Resolve an embed target (basename, path or vault path) to a vault path; empty array = unresolved. */
+	resolve(target: string): string[];
+}
+
+export function createAssetLookup(resolver: VaultFileResolver): AssetLookup {
+	const all = resolver.listAllFiles();
+	const byBase = new Map<string, string[]>();
+	for (const f of all) {
+		const base = f.split("/").pop() as string;
+		const list = byBase.get(base.toLowerCase()) ?? [];
+		list.push(f);
+		byBase.set(base.toLowerCase(), list);
+	}
+	return {
+		resolve(target: string): string[] {
+			const t = target.trim().replace(/^\.?\//, "");
+			if (!t) {
+				return [];
+			}
+			if (all.includes(t)) {
+				return [t];
+			}
+			return byBase.get(t.toLowerCase()) ?? [];
+		},
+	};
+}
+
+/**
+ * Build the asset manifest for the referenced assets (plan section 5.4):
+ * - file names are sanitized (no separators/traversal/control characters),
+ * - content hash in the file name (`name.<hash8>.ext`) distinguishes same-named
+ *   files and avoids cache collisions,
+ * - identical content reuses one asset.
+ */
+export function buildAssetManifest(
+	sources: Iterable<string>,
+	lookup: AssetLookup,
+	readBinary: (path: string) => Promise<Uint8Array | null>,
+	warn: (sourcePath: string, message: string) => void,
+): Promise<Map<string, AssetRecord>> {
+	const jobs: Array<Promise<void>> = [];
+	const manifest = new Map<string, AssetRecord>();
+	const byTarget = new Map<string, string>();
+	for (const source of new Set(sources)) {
+		jobs.push(
+			(async () => {
+				const matches = lookup.resolve(source);
+				if (matches.length === 0) {
+					warn(source, `Eingebettete Datei "${source}" wurde im Vault nicht gefunden.`);
+					return;
+				}
+				if (matches.length > 1) {
+					warn(
+						source,
+						`Mehrdeutige Datei "${source}" (${matches.join(", ")}) - Asset wird nicht exportiert.`,
+					);
+					return;
+				}
+				const vaultPath = matches[0];
+				if (manifest.has(vaultPath)) {
+					return;
+				}
+				const content = await readBinary(vaultPath);
+				if (!content) {
+					warn(vaultPath, `Datei "${vaultPath}" konnte nicht gelesen werden.`);
+					return;
+				}
+				const base = sanitizeAssetName(stripExtension(vaultPath.split("/").pop() as string));
+				const ext = sanitizeExtension(vaultPath.split(".").pop() as string);
+				const hash = createHash("sha256").update(content).digest("hex");
+				const short = hash.slice(0, 8);
+				let targetName = ext ? `${base}.${short}.${ext}` : `${base}.${short}`;
+				const owner = byTarget.get(targetName);
+				if (owner !== undefined && owner !== vaultPath) {
+					const existing = manifest.get(owner);
+					if (existing && existing.hash === hash) {
+						manifest.set(vaultPath, existing);
+						return;
+					}
+					throw new ValidationError(
+						`Asset-Namenskollision "${targetName}" (${vaultPath} vs. ${owner}) - Export abgebrochen.`,
+					);
+				}
+				byTarget.set(targetName, vaultPath);
+				const isRasterImage = /\.(jpe?g|png|gif|webp|bmp|tiff?)$/i.test(vaultPath);
+				let finalContent = content;
+				if (isRasterImage) {
+					const res = stripExif(content, vaultPath);
+					if (!res.strippable) {
+						warn(
+							vaultPath,
+							`EXIF/GPS-Metadaten konnten aus "${vaultPath}" nicht entfernt werden - bitte vor dem Export prüfen oder entfernen.`,
+						);
+					} else if (res.stripped) {
+						finalContent = res.bytes;
+					}
+				}
+				manifest.set(vaultPath, {
+					sourcePath: vaultPath,
+					targetName,
+					hash,
+					content: finalContent,
+				});
+			})(),
+		);
+	}
+	return Promise.all(jobs).then(() => manifest);
+}
+
+/** Rebuild a URL for an asset relative to the current page. */
+export function assetUrlFor(
+	targetName: string,
+	relPrefix: string,
+	assetsDir: string,
+): string {
+	const segments = assetsDir.split("/").filter(Boolean).concat(targetName);
+	const path = segments.map((s) => encodeURIComponent(s)).join("/");
+	return relPrefix ? `${relPrefix}/${path}` : path;
+}
+
+export function sanitizeAssetName(base: string): string {
+	let s = base.normalize("NFC");
+	s = s.replace(/[\\/]/g, "-");
+	s = s.replace(/[\u0000-\u001f\u007f]/g, "");
+	s = s.replace(/\.{2,}/g, "-");
+	s = s.replace(/\s+/g, "-");
+	s = s.replace(/[^A-Za-z0-9._-]+/g, "-");
+	s = s.replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "");
+	if (!s || s === ".") {
+		s = "asset";
+	}
+	return s;
+}
+
+function sanitizeExtension(ext: string): string {
+	const s = ext.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+	return s === "jpeg" ? "jpg" : s;
+}
+
+function stripExtension(name: string): string {
+	const i = name.lastIndexOf(".");
+	return i > 0 ? name.slice(0, i) : name;
+}

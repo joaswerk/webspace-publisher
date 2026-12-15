@@ -1,0 +1,10 @@
+import "./slug.test";
+import "./frontmatter.test";
+import "./siteScanner.test";
+import "./linkResolver.test";
+import "./postprocess.test";
+import "./exif.test";
+import "./assetManager.test";
+import "./templateResolver.test";
+import "./siteBuilder.test";
+import "./sanitizer.test";
