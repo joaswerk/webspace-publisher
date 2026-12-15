@@ -14,6 +14,7 @@ import {
 } from "../config/siteConfig";
 import { YamlParser } from "../config/frontmatter";
 import { SiteInfo } from "../discovery/siteScanner";
+import { CollisionError } from "../errors";
 import { assignSlugs, slugify } from "../slug";
 import {
 	BuildWarning,
@@ -32,11 +33,18 @@ import { sanitizeHtml } from "../security/htmlSanitizer";
 import { resolveTemplate, TemplateReader } from "../templates/templateResolver";
 import { escapeAttr, escapeHtml, readingMinutes } from "../util/html";
 
-export interface BuildIO extends TemplateReader {
+/** Read-only access to the vault (notes, templates, assets, favicon). */
+export interface SourceIO extends TemplateReader {
 	readBinary(path: string): Promise<Uint8Array | null>;
+}
+
+/**
+ * Write access to the export target. All paths are relative to the export
+ * root that the implementation was created with (e.g. "<site-id>/style.css").
+ */
+export interface TargetIO {
 	writeText(path: string, content: string): Promise<void>;
 	writeBinary(path: string, content: Uint8Array): Promise<void>;
-	exists(path: string): Promise<boolean>;
 	ensureDir(path: string): Promise<void>;
 }
 
@@ -66,7 +74,13 @@ export interface BuildReport {
 }
 
 export interface SiteBuildInput {
+	/** The complete site with ALL series (menu, links and sitemap need them). */
 	site: SiteInfo;
+	/**
+	 * If set, only these series are written (partial export). Menu, series
+	 * links and sitemap are still built from all series of the site.
+	 */
+	onlySeriesPaths?: string[];
 	/** All markdown file paths in the vault, vault-relative, forward slashes. */
 	markdownFiles: string[];
 	/** All file paths in the vault (any type), vault-relative. */
@@ -83,7 +97,8 @@ interface LoadedNote {
 
 export async function buildSite(
 	input: SiteBuildInput,
-	io: BuildIO,
+	source: SourceIO,
+	target: TargetIO,
 	renderer: PageRenderer,
 	options: BuildOptions,
 ): Promise<BuildReport> {
@@ -92,7 +107,7 @@ export async function buildSite(
 	const warn = (sourcePath: string, message: string) =>
 		warnings.push({ sourcePath, message });
 
-	const configRaw = await io.readText(site.siteConfigPath);
+	const configRaw = await source.readText(site.siteConfigPath);
 	if (configRaw === null) {
 		throw new Error(
 			`_site.md fehlt: "${site.siteConfigPath}" konnte nicht gelesen werden. Bitte die Projektkonfiguration anlegen.`,
@@ -107,7 +122,7 @@ export async function buildSite(
 
 	const templateSet = await resolveTemplate(
 		{ templateDir: config.templateDir, sitePath: site.sitePath },
-		io,
+		source,
 	);
 
 	const lookup: AssetLookup = createAssetLookup({ listAllFiles: () => allFiles });
@@ -135,7 +150,7 @@ export async function buildSite(
 			if (rest.includes("/")) {
 				continue;
 			}
-			const raw = await io.readText(file);
+			const raw = await source.readText(file);
 			if (raw === null) {
 				warn(file, `Notiz "${file}" konnte nicht gelesen werden und wird übersprungen.`);
 				continue;
@@ -152,7 +167,7 @@ export async function buildSite(
 				isIndex: false,
 			});
 		}
-		const indexRaw = await io.readText(series.indexPath);
+		const indexRaw = await source.readText(series.indexPath);
 		if (indexRaw === null) {
 			throw new Error(`index.md der Serie fehlt: "${series.indexPath}".`);
 		}
@@ -178,23 +193,34 @@ export async function buildSite(
 		});
 	}
 
+	// Slugs only have to be unique within one series: every series has its own
+	// output folder, so identical file names in different series do not clash.
 	const articleSlugs = new Map<string, string>();
-	{
-		const entries: Array<{ key: string; label: string }> = [];
-		for (const s of loadedSeries) {
-			entries.push({ key: `${s.seriesPath}/index.md`, label: "index" });
-			for (const n of s.notes) {
-				entries.push({
-					key: n.vaultPath,
-					label: n.frontmatter.slug || n.baseName,
-				});
-			}
+	for (const s of loadedSeries) {
+		const entries: Array<{ key: string; label: string }> = [
+			{ key: `${s.seriesPath}/index.md`, label: "index" },
+		];
+		for (const n of s.notes) {
+			entries.push({
+				key: n.vaultPath,
+				label: n.frontmatter.slug || n.baseName,
+			});
 		}
-		const slugs = assignSlugs(entries);
-		for (const [key, slug] of slugs) {
-			articleSlugs.set(key, slug);
+		try {
+			for (const [key, slug] of assignSlugs(entries)) {
+				articleSlugs.set(key, slug);
+			}
+		} catch (e) {
+			if (e instanceof CollisionError) {
+				throw new CollisionError(`Serie "${s.name}": ${e.message}`);
+			}
+			throw e;
 		}
 	}
+
+	const selectedSeries = input.onlySeriesPaths
+		? loadedSeries.filter((s) => input.onlySeriesPaths?.includes(s.seriesPath))
+		: loadedSeries;
 
 	const noteTargets = new Map<string, NoteTarget>();
 	const byBase = new Map<string, NoteTarget[]>();
@@ -231,11 +257,14 @@ export async function buildSite(
 
 	const drafts: string[] = [];
 	for (const series of site.series) {
+		if (!selectedSeries.some((s) => s.seriesPath === series.seriesPath)) {
+			continue;
+		}
 		for (const file of markdownFiles) {
 			if (!file.startsWith(`${series.seriesPath}/`) || file === series.indexPath) {
 				continue;
 			}
-			const raw = await io.readText(file);
+			const raw = await source.readText(file);
 			if (raw === null) {
 				continue;
 			}
@@ -246,13 +275,13 @@ export async function buildSite(
 	}
 
 	const embedRefs = new Set<string>();
-	for (const s of loadedSeries) {
+	for (const s of selectedSeries) {
 		const sources = [
 			`${s.seriesPath}/index.md`,
 			...s.notes.map((n) => n.vaultPath),
 		];
 		for (const path of sources) {
-			const raw = await io.readText(path);
+			const raw = await source.readText(path);
 			if (raw === null) {
 				continue;
 			}
@@ -263,7 +292,7 @@ export async function buildSite(
 	const manifest = await buildAssetManifest(
 		embedRefs,
 		lookup,
-		(path) => io.readBinary(path),
+		(path) => source.readBinary(path),
 		warn,
 	);
 
@@ -284,11 +313,11 @@ export async function buildSite(
 		return i === -1 ? buildRoot : `${buildRoot}/${relOut.slice(0, i)}`;
 	};
 
-	for (const s of loadedSeries) {
+	for (const s of selectedSeries) {
 		for (const n of s.notes) {
 			const slug = articleSlugs.get(n.vaultPath) as string;
 			const relOut = `${s.slug}/${slug}.html`;
-			await io.ensureDir(pageOutDir(relOut));
+			await target.ensureDir(pageOutDir(relOut));
 			const html = await renderNote({
 				notePath: n.vaultPath,
 				frontmatter: n.frontmatter,
@@ -302,23 +331,23 @@ export async function buildSite(
 				manifest,
 				pdfMarkers,
 				pdfCounterRef: { get: () => pdfCounter, set: (v: number) => (pdfCounter = v) },
-				io,
+				source,
 				renderer,
 				warn,
 				templateSet,
 				loadedSeries,
 			});
-			await io.writeText(`${buildRoot}/${relOut}`, html);
+			await target.writeText(`${buildRoot}/${relOut}`, html);
 			await recordWrite(`${buildRoot}/${relOut}`);
 		}
 
 		const indexSlug = articleSlugs.get(`${s.seriesPath}/index.md`) as string;
 		const indexRel = `${s.slug}/${indexSlug === "index" ? "index" : indexSlug}.html`;
 		const indexFm = parseArticleFrontmatter(
-			(await io.readText(s.seriesPath + "/index.md")) as string,
+			(await source.readText(s.seriesPath + "/index.md")) as string,
 			options.parseYaml,
 		);
-		await io.ensureDir(pageOutDir(indexRel));
+		await target.ensureDir(pageOutDir(indexRel));
 		const indexHtml = await renderNote({
 			notePath: `${s.seriesPath}/index.md`,
 			frontmatter: indexFm,
@@ -333,39 +362,40 @@ export async function buildSite(
 			manifest,
 			pdfMarkers,
 			pdfCounterRef: { get: () => pdfCounter, set: (v: number) => (pdfCounter = v) },
-			io,
+			source,
 			renderer,
 			warn,
 			templateSet,
 			loadedSeries,
 		});
-		await io.writeText(`${buildRoot}/${indexRel}`, indexHtml);
+		await target.writeText(`${buildRoot}/${indexRel}`, indexHtml);
 		await recordWrite(`${buildRoot}/${indexRel}`);
 	}
 
 	const assetsDir = `${buildRoot}/assets`;
-	await io.ensureDir(assetsDir);
+	await target.ensureDir(assetsDir);
 	const assets: BuildReport["assets"] = [];
 	for (const record of manifest.values()) {
 		if (manifestSourcesByTarget(manifest).get(record.targetName) !== record.sourcePath) {
 			continue;
 		}
-		await io.writeBinary(`${assetsDir}/${record.targetName}`, record.content);
+		await target.writeBinary(`${assetsDir}/${record.targetName}`, record.content);
 		await recordWrite(`${assetsDir}/${record.targetName}`);
 		assets.push({ source: record.sourcePath, target: record.targetName });
 	}
 
-	await io.ensureDir(buildRoot);
-	await io.writeText(`${buildRoot}/style.css`, templateSet.styleCss);
+	await target.ensureDir(buildRoot);
+	await target.writeText(`${buildRoot}/style.css`, templateSet.styleCss);
 	await recordWrite(`${buildRoot}/style.css`);
 
 	if (config.favicon) {
 		const favPath = `${site.sitePath}/${config.favicon.replace(/^\//, "")}`;
-		const fav = await io.readBinary(favPath);
+		const fav = await source.readBinary(favPath);
 		if (fav) {
-			await io.ensureDir(pageOutDir(`${buildRoot}/${config.favicon.replace(/^\//, "")}`));
-			await io.writeBinary(`${buildRoot}/${config.favicon.replace(/^\//, "")}`, fav);
-			await recordWrite(`${buildRoot}/${config.favicon.replace(/^\//, "")}`);
+			const favRel = config.favicon.replace(/^\//, "");
+			await target.ensureDir(pageOutDir(favRel));
+			await target.writeBinary(`${buildRoot}/${favRel}`, fav);
+			await recordWrite(`${buildRoot}/${favRel}`);
 		} else {
 			warn(config.favicon, `Favicon "${favPath}" wurde nicht gefunden.`);
 		}
@@ -391,7 +421,7 @@ export async function buildSite(
 				)
 				.join("\n") +
 			`\n</urlset>\n`;
-		await io.writeText(`${buildRoot}/sitemap.xml`, sitemap);
+		await target.writeText(`${buildRoot}/sitemap.xml`, sitemap);
 		await recordWrite(`${buildRoot}/sitemap.xml`);
 	}
 
@@ -401,7 +431,7 @@ export async function buildSite(
 		warnings,
 		excludedDrafts: drafts,
 		assets,
-		series: loadedSeries.map((s) => ({
+		series: selectedSeries.map((s) => ({
 			name: s.name,
 			articles: s.notes.map((n) => ({
 				title: n.frontmatter.title || n.baseName,
@@ -481,7 +511,7 @@ interface RenderNoteArgs {
 	manifest: Map<string, AssetRecord>;
 	pdfMarkers: Map<string, { target: string }>;
 	pdfCounterRef: { get(): number; set(v: number): void };
-	io: BuildIO;
+	source: SourceIO;
 	renderer: PageRenderer;
 	warn: (sourcePath: string, message: string) => void;
 	templateSet: { templateHtml: string };
@@ -507,12 +537,12 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 		manifest,
 		pdfMarkers,
 		pdfCounterRef,
-		io,
+		source,
 		renderer,
 		warn,
 	} = args;
 
-	const raw = (await io.readText(notePath)) as string;
+	const raw = (await source.readText(notePath)) as string;
 	const depth = relOut.split("/").length - 1;
 	const relPrefix = depth === 0 ? "" : Array(depth).fill("..").join("/");
 

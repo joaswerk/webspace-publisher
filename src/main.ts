@@ -13,7 +13,13 @@ import path from "path";
 import { WebspacePublisherSettings, DEFAULT_SETTINGS } from "./settings";
 import { WebspacePublisherSettingTab } from "./ui/settingsTab";
 import { scanSites, SiteInfo } from "./discovery/siteScanner";
-import { buildSite, BuildIO, BuildReport, PageRenderer } from "./export/siteBuilder";
+import {
+	buildSite,
+	BuildReport,
+	PageRenderer,
+	SourceIO,
+	TargetIO,
+} from "./export/siteBuilder";
 import { ObsidianPageRenderer } from "./render/obsidianRenderer";
 import { PreviewModal } from "./ui/previewModal";
 import { PublishError, ValidationError } from "./errors";
@@ -70,7 +76,12 @@ interface ExportScope {
 		await this.saveData(this.settings);
 	}
 
-	private resolveBuildRoot(): { root: string; io: BuildIO } {
+	/**
+	 * Resolves the export target. `label` is the human-readable root shown in
+	 * the report; `target` writes relative to that root. Sources are always
+	 * read from the vault (see runExport), never from the export target.
+	 */
+	private resolveBuildRoot(): { label: string; target: TargetIO } {
 		const { buildPathMode, vaultBuildPath, customBuildPath } = this.settings;
 		if (buildPathMode === "custom") {
 			const custom = customBuildPath.trim();
@@ -80,12 +91,18 @@ interface ExportScope {
 				);
 			}
 			const absolute = path.resolve(custom);
-			const io = new FsBuildIO();
-			io.assertWritable(absolute);
-			return { root: absolute, io };
+			const target = new FsTargetIO(absolute);
+			target.assertWritable();
+			return { label: absolute, target };
 		}
-		const vaultRoot = normalizeVaultPath(vaultBuildPath || "_WebPublish/_build/");
-		return { root: vaultRoot, io: new VaultBuildIO(this.app.vault.adapter) };
+		const vaultRoot = normalizeVaultPath(vaultBuildPath || "_WebPublish/_build/").replace(
+			/\/+$/,
+			"",
+		);
+		return {
+			label: vaultRoot,
+			target: new VaultIO(this.app.vault.adapter, vaultRoot),
+		};
 	}
 
 	private scan(): { sites: SiteInfo[] } {
@@ -130,10 +147,11 @@ interface ExportScope {
 	private async runExport(
 		label: string,
 		targets: SiteInfo[],
-		filterSeries?: (seriesPath: string) => boolean,
+		onlySeriesPath?: string,
 	): Promise<void> {
 		try {
-			const { root, io } = this.resolveBuildRoot();
+			const { label: rootLabel, target } = this.resolveBuildRoot();
+			const source: SourceIO = new VaultIO(this.app.vault.adapter);
 			const { markdownFiles, allFiles } = this.listFiles();
 			const renderer: PageRenderer = new ObsidianPageRenderer(
 				this.app,
@@ -141,16 +159,19 @@ interface ExportScope {
 			);
 			const reports: BuildReport[] = [];
 			for (const site of targets) {
-				const scoped: SiteInfo = filterSeries
-					? { ...site, series: site.series.filter((s) => filterSeries(s.seriesPath)) }
-					: site;
-				if (scoped.series.length === 0) {
+				if (onlySeriesPath && !site.series.some((s) => s.seriesPath === onlySeriesPath)) {
 					continue;
 				}
 				reports.push(
 					await buildSite(
-						{ site: scoped, markdownFiles, allFiles },
-						io,
+						{
+							site,
+							markdownFiles,
+							allFiles,
+							onlySeriesPaths: onlySeriesPath ? [onlySeriesPath] : undefined,
+						},
+						source,
+						target,
 						renderer,
 						{
 							parseYaml: parseYaml as unknown as (raw: string) => Record<string, unknown>,
@@ -161,7 +182,7 @@ interface ExportScope {
 			}
 			const combined: BuildReport = {
 				siteId: reports.map((r) => r.siteId).join(", ") || label,
-				written: reports.flatMap((r) => r.written.map((p) => `${r.siteId}/${p}`)),
+				written: reports.flatMap((r) => r.written),
 				warnings: reports.flatMap((r) => r.warnings),
 				excludedDrafts: reports.flatMap((r) => r.excludedDrafts),
 				assets: reports.flatMap((r) => r.assets),
@@ -169,7 +190,7 @@ interface ExportScope {
 				templateHtmlOrigin: reports[0]?.templateHtmlOrigin ?? "-",
 				templateStyleOrigin: reports[0]?.templateStyleOrigin ?? "-",
 			};
-			new PreviewModal(this.app, combined, root).open();
+			new PreviewModal(this.app, combined, rootLabel).open();
 		} catch (e) {
 			this.reportError(label, e);
 		}
@@ -202,7 +223,7 @@ interface ExportScope {
 		await this.runExport(
 			`Export der Serie "${scope.label}"`,
 			[scope.site],
-			(sp) => sp === scope.seriesPath,
+			scope.seriesPath,
 		);
 	}
 
@@ -225,7 +246,7 @@ interface ExportScope {
 
 	private async initExampleStructure(): Promise<void> {
 		try {
-			const io = new VaultBuildIO(this.app.vault.adapter);
+			const io = new VaultIO(this.app.vault.adapter);
 			const paths = {
 				templateHtml: `${WEB_PUBLISH_ROOT}/_templates/default/template.html`,
 				templateCss: `${WEB_PUBLISH_ROOT}/_templates/default/style.css`,
@@ -264,38 +285,58 @@ export function normalizeVaultPath(p: string): string {
 	return p.replace(/\\/g, "/").replace(/^\/+/, "");
 }
 
-class VaultBuildIO implements BuildIO {
-	constructor(private readonly adapter: DataAdapter) {}
+/**
+ * Vault-based IO. Without `root` it addresses the vault directly (reading
+ * sources, creating the example structure); with `root` every path is
+ * resolved below that vault folder (export target inside the vault).
+ */
+class VaultIO implements SourceIO, TargetIO {
+	private readonly root: string;
+
+	constructor(
+		private readonly adapter: DataAdapter,
+		root = "",
+	) {
+		this.root = root.replace(/\/+$/, "");
+	}
+
+	private abs(p: string): string {
+		return this.root ? `${this.root}/${p}` : p;
+	}
 
 	async readText(p: string): Promise<string | null> {
 		if (!(await this.exists(p))) {
 			return null;
 		}
-		return this.adapter.read(p);
+		return this.adapter.read(this.abs(p));
 	}
 
 	async readBinary(p: string): Promise<Uint8Array | null> {
 		if (!(await this.exists(p))) {
 			return null;
 		}
-		const buf = await this.adapter.readBinary(p);
+		const buf = await this.adapter.readBinary(this.abs(p));
 		return new Uint8Array(buf);
 	}
 
 	async writeText(p: string, content: string): Promise<void> {
-		await this.adapter.write(p, content);
+		await this.adapter.write(this.abs(p), content);
 	}
 
 	async writeBinary(p: string, content: Uint8Array): Promise<void> {
-		await this.adapter.writeBinary(p, content.buffer as ArrayBuffer);
+		const copy = content.buffer.slice(
+			content.byteOffset,
+			content.byteOffset + content.byteLength,
+		) as ArrayBuffer;
+		await this.adapter.writeBinary(this.abs(p), copy);
 	}
 
 	async exists(p: string): Promise<boolean> {
-		return this.adapter.exists(p);
+		return this.adapter.exists(this.abs(p));
 	}
 
 	async ensureDir(p: string): Promise<void> {
-		const parts = p.split("/").filter(Boolean);
+		const parts = this.abs(p).split("/").filter(Boolean);
 		let current = "";
 		for (const part of parts) {
 			current = current ? `${current}/${part}` : part;
@@ -310,26 +351,22 @@ class VaultBuildIO implements BuildIO {
 	}
 }
 
-class FsBuildIO implements BuildIO {
+/**
+ * Export target in a local folder outside the vault. Write-only; every path is
+ * resolved below `root` and must not escape it.
+ */
+class FsTargetIO implements TargetIO {
+	constructor(private readonly root: string) {}
+
 	private full(p: string): string {
-		return path.resolve(p);
-	}
-
-	async readText(p: string): Promise<string | null> {
-		try {
-			return await fs.readFile(this.full(p), "utf8");
-		} catch {
-			return null;
+		const full = path.resolve(this.root, p);
+		const rel = path.relative(this.root, full);
+		if (rel.startsWith("..") || path.isAbsolute(rel)) {
+			throw new ValidationError(
+				`Schreibzugriff außerhalb des Exportordners abgelehnt: "${p}".`,
+			);
 		}
-	}
-
-	async readBinary(p: string): Promise<Uint8Array | null> {
-		try {
-			const buf = await fs.readFile(this.full(p));
-			return new Uint8Array(buf);
-		} catch {
-			return null;
-		}
+		return full;
 	}
 
 	async writeText(p: string, content: string): Promise<void> {
@@ -344,32 +381,31 @@ class FsBuildIO implements BuildIO {
 		await fs.writeFile(full, content);
 	}
 
-	async exists(p: string): Promise<boolean> {
-		try {
-			await fs.access(this.full(p));
-			return true;
-		} catch {
-			return false;
-		}
+	async ensureDir(p: string): Promise<void> {
+		await fs.mkdir(this.full(p), { recursive: true });
 	}
 
-	assertWritable(p: string): void {
+	assertWritable(): void {
 		let stat;
 		try {
-			stat = fsSync.statSync(this.full(p));
+			stat = fsSync.statSync(this.root);
 		} catch {
 			throw new ValidationError(
-				`Benutzerdefinierter Exportordner "${p}" ist nicht erreichbar. Export abgebrochen; es wurden keine Dateien im Vault angelegt.`,
+				`Benutzerdefinierter Exportordner "${this.root}" ist nicht erreichbar. Export abgebrochen; es wurden keine Dateien im Vault angelegt.`,
 			);
 		}
 		if (!stat.isDirectory()) {
 			throw new ValidationError(
-				`Benutzerdefinierter Exportpfad "${p}" ist kein Ordner. Export abgebrochen.`,
+				`Benutzerdefinierter Exportpfad "${this.root}" ist kein Ordner. Export abgebrochen.`,
 			);
 		}
-		fsSync.accessSync(this.full(p), fsSync.constants.W_OK);
-	}	async ensureDir(p: string): Promise<void> {
-		await fs.mkdir(this.full(p), { recursive: true });
+		try {
+			fsSync.accessSync(this.root, fsSync.constants.W_OK);
+		} catch {
+			throw new ValidationError(
+				`Benutzerdefinierter Exportordner "${this.root}" ist nicht beschreibbar. Export abgebrochen; es wurden keine Dateien im Vault angelegt.`,
+			);
+		}
 	}
 }
 

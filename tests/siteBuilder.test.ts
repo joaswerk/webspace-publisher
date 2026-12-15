@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildSite, BuildIO, PageRenderer } from "../src/export/siteBuilder";
+import { buildSite, PageRenderer, SourceIO, TargetIO } from "../src/export/siteBuilder";
 import { SiteInfo } from "../src/discovery/siteScanner";
 
-class MemIO implements BuildIO {
+class MemIO implements SourceIO {
 	files = new Map<string, string | Uint8Array>();
 
 	async readText(p: string): Promise<string | null> {
@@ -21,6 +21,11 @@ class MemIO implements BuildIO {
 		}
 		return null;
 	}
+}
+
+/** Export target in memory; kept separate from the source "vault". */
+class MemTarget implements TargetIO {
+	files = new Map<string, string | Uint8Array>();
 
 	async writeText(p: string, c: string): Promise<void> {
 		this.files.set(p, c);
@@ -30,11 +35,13 @@ class MemIO implements BuildIO {
 		this.files.set(p, c);
 	}
 
-	async exists(p: string): Promise<boolean> {
-		return this.files.has(p);
-	}
-
 	async ensureDir(): Promise<void> {}
+
+	text(p: string): string {
+		const v = this.files.get(p);
+		assert.equal(typeof v, "string", `Datei fehlt im Export: ${p}`);
+		return v as string;
+	}
 }
 
 const yaml = (raw: string): Record<string, unknown> => {
@@ -117,6 +124,7 @@ const options = () => ({
 
 test("site build: pages, order, draft filter, SERIES_LIST, assets, style", async () => {
 	const io = setupVault();
+	const out = new MemTarget();
 	const report = await buildSite(
 		{
 			site: series(),
@@ -124,6 +132,7 @@ test("site build: pages, order, draft filter, SERIES_LIST, assets, style", async
 			allFiles: [...io.files.keys()],
 		},
 		io,
+		out,
 		renderer,
 		options(),
 	);
@@ -140,12 +149,12 @@ test("site build: pages, order, draft filter, SERIES_LIST, assets, style", async
 	assert.ok(written.includes("einfuehrung/style.css"));
 	assert.ok(written.some((p) => /^einfuehrung\/assets\/bild\.[0-9a-f]{8}\.png$/.test(p)));
 
-	const index = (await io.readText("einfuehrung/reihe-a/index.html")) as string;
+	const index = out.text("einfuehrung/reihe-a/index.html");
 	assert.doesNotMatch(index, /SERIES_LIST/);
 	assert.match(index, /01-einstieg\.html/);
 	assert.doesNotMatch(index, /99-entwurf/);
 
-	const article = (await io.readText("einfuehrung/reihe-a/01-einstieg.html")) as string;
+	const article = out.text("einfuehrung/reihe-a/01-einstieg.html");
 	assert.match(
 		article,
 		/\[zu den Details\]\(\.\.\/reihe-a\/01-einstieg\.html#details\)/,
@@ -153,7 +162,7 @@ test("site build: pages, order, draft filter, SERIES_LIST, assets, style", async
 	assert.match(article, /entwurf/);
 	assert.match(article, /assets\/bild\.[0-9a-f]{8}\.png/);
 
-	const sitemap = (await io.readText("einfuehrung/sitemap.xml")) as string;
+	const sitemap = out.text("einfuehrung/sitemap.xml");
 	assert.match(sitemap, /https:\/\/wissen\.example\.com\/reihe-a\/index\.html/);
 	assert.doesNotMatch(sitemap, /entwurf/);
 
@@ -164,6 +173,7 @@ test("site build: pages, order, draft filter, SERIES_LIST, assets, style", async
 
 test("site build: missing _site.md aborts with clear error", async () => {
 	const io = setupVault();
+	const out = new MemTarget();
 	io.files.delete(`${BASE}/_site.md`);
 	await assert.rejects(
 		() =>
@@ -174,6 +184,7 @@ test("site build: missing _site.md aborts with clear error", async () => {
 					allFiles: [...io.files.keys()],
 				},
 				io,
+				out,
 				renderer,
 				options(),
 			),
@@ -183,6 +194,7 @@ test("site build: missing _site.md aborts with clear error", async () => {
 
 test("site build: slug collision aborts before writing", async () => {
 	const io = setupVault();
+	const out = new MemTarget();
 	io.files.set(
 		`${BASE}/reihe-a/02-weiter.md`,
 		'---\ntitle: "Weiter"\nslug: "01-einstieg"\n---\n\nInhalt\n',
@@ -196,16 +208,18 @@ test("site build: slug collision aborts before writing", async () => {
 					allFiles: [...io.files.keys()],
 				},
 				io,
+				out,
 				renderer,
 				options(),
 			),
 		/Slug-Kollision/,
 	);
-	assert.ok(!io.files.has("einfuehrung/reihe-a/01-einstieg.html"));
+	assert.equal(out.files.size, 0);
 });
 
 test("site build: out-of-scope transclusion is omitted and warned", async () => {
 	const io = setupVault();
+	const out = new MemTarget();
 	io.files.set(
 		`${BASE}/reihe-a/02-weiter.md`,
 		'---\ntitle: "Teil 2"\norder: 2\n---\n\nVorher ![[geheim]] Nachher\n',
@@ -217,10 +231,124 @@ test("site build: out-of-scope transclusion is omitted and warned", async () => 
 			allFiles: [...io.files.keys()],
 		},
 		io,
+		out,
 		renderer,
 		options(),
 	);
 	assert.ok(report.warnings.some((w) => /ausgelassen/.test(w.message)));
-	const page = (await io.readText("einfuehrung/reihe-a/02-weiter.html")) as string;
+	const page = out.text("einfuehrung/reihe-a/02-weiter.html");
 	assert.match(page, /Vorher\s+Nachher/);
+});
+
+test("site build: output goes to the target only, never into the source vault", async () => {
+	const io = setupVault();
+	const out = new MemTarget();
+	const before = [...io.files.keys()].sort();
+	await buildSite(
+		{
+			site: series(),
+			markdownFiles: [...io.files.keys()].filter((p) => p.endsWith(".md")),
+			allFiles: [...io.files.keys()],
+		},
+		io,
+		out,
+		renderer,
+		options(),
+	);
+	assert.deepEqual([...io.files.keys()].sort(), before);
+	assert.ok(out.files.has("einfuehrung/reihe-a/index.html"));
+});
+
+function twoSeriesSetup(): { io: MemIO; site: SiteInfo } {
+	const io = setupVault();
+	io.files.set(
+		`${BASE}/reihe-b/index.md`,
+		'---\ntitle: "Reihe B"\n---\n\n# Reihe B\n\nSERIES_LIST\n',
+	);
+	// same file name as in reihe-a: must NOT collide across series
+	io.files.set(
+		`${BASE}/reihe-b/01-einstieg.md`,
+		'---\ntitle: "B: Einstieg"\norder: 1\n---\n\n# B1\n',
+	);
+	const site = series();
+	site.series.push({
+		seriesPath: `${BASE}/reihe-b`,
+		name: "reihe-b",
+		indexPath: `${BASE}/reihe-b/index.md`,
+	});
+	return { io, site };
+}
+
+test("site build: identical article names in different series do not collide", async () => {
+	const { io, site } = twoSeriesSetup();
+	const out = new MemTarget();
+	await buildSite(
+		{
+			site,
+			markdownFiles: [...io.files.keys()].filter((p) => p.endsWith(".md")),
+			allFiles: [...io.files.keys()],
+		},
+		io,
+		out,
+		renderer,
+		options(),
+	);
+	assert.ok(out.files.has("einfuehrung/reihe-a/index.html"));
+	assert.ok(out.files.has("einfuehrung/reihe-b/index.html"));
+	assert.ok(out.files.has("einfuehrung/reihe-a/01-einstieg.html"));
+	assert.ok(out.files.has("einfuehrung/reihe-b/01-einstieg.html"));
+});
+
+test("site build: slug collision inside one series still aborts and names the series", async () => {
+	const { io, site } = twoSeriesSetup();
+	io.files.set(
+		`${BASE}/reihe-b/02-x.md`,
+		'---\ntitle: "X"\nslug: "01-einstieg"\n---\n\nX\n',
+	);
+	const out = new MemTarget();
+	await assert.rejects(
+		() =>
+			buildSite(
+				{
+					site,
+					markdownFiles: [...io.files.keys()].filter((p) => p.endsWith(".md")),
+					allFiles: [...io.files.keys()],
+				},
+				io,
+				out,
+				renderer,
+				options(),
+			),
+		/Serie "reihe-b".*Slug-Kollision/s,
+	);
+	assert.equal(out.files.size, 0);
+});
+
+test("site build: partial export writes one series but keeps full menu and sitemap", async () => {
+	const { io, site } = twoSeriesSetup();
+	const out = new MemTarget();
+	const report = await buildSite(
+		{
+			site,
+			onlySeriesPaths: [`${BASE}/reihe-b`],
+			markdownFiles: [...io.files.keys()].filter((p) => p.endsWith(".md")),
+			allFiles: [...io.files.keys()],
+		},
+		io,
+		out,
+		renderer,
+		options(),
+	);
+	assert.ok(out.files.has("einfuehrung/reihe-b/index.html"));
+	assert.ok(out.files.has("einfuehrung/reihe-b/01-einstieg.html"));
+	assert.ok(!out.files.has("einfuehrung/reihe-a/index.html"));
+	assert.deepEqual(report.series.map((s) => s.name), ["reihe-b"]);
+
+	const page = out.text("einfuehrung/reihe-b/01-einstieg.html");
+	assert.match(page, /reihe-a\/index\.html/, "Menü enthält die nicht exportierte Serie");
+	assert.match(page, /reihe-b\/index\.html/);
+
+	const sitemap = out.text("einfuehrung/sitemap.xml");
+	assert.match(sitemap, /reihe-a\/index\.html/);
+	assert.match(sitemap, /reihe-b\/index\.html/);
 });
