@@ -71,6 +71,8 @@ export interface SiteBuildInput {
 	markdownFiles: string[];
 	/** All file paths in the vault (any type), vault-relative. */
 	allFiles: string[];
+	/** Output root for the build, relative to the IO root (e.g. "_WebPublish/_build" for the vault default, or an absolute path for a custom folder). */
+	buildRoot: string;
 }
 
 interface LoadedNote {
@@ -88,6 +90,7 @@ export async function buildSite(
 	options: BuildOptions,
 ): Promise<BuildReport> {
 	const { site, markdownFiles, allFiles } = input;
+	const buildBase = input.buildRoot.replace(/\/+$/, "");
 	const warnings: BuildWarning[] = [];
 	const warn = (sourcePath: string, message: string) =>
 		warnings.push({ sourcePath, message });
@@ -112,7 +115,7 @@ export async function buildSite(
 
 	const lookup: AssetLookup = createAssetLookup({ listAllFiles: () => allFiles });
 
-	const buildRoot = `${site.id}`;
+	const buildRoot = buildBase ? `${buildBase}/${site.id}` : site.id;
 	const seriesSlugs = assignSlugs(
 		site.series.map((s) => ({ key: s.seriesPath, label: s.name })),
 	);

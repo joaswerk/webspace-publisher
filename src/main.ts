@@ -149,7 +149,7 @@ interface ExportScope {
 				}
 				reports.push(
 					await buildSite(
-						{ site: scoped, markdownFiles, allFiles },
+						{ site: scoped, markdownFiles, allFiles, buildRoot: root },
 						io,
 						renderer,
 						{
