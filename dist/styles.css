@@ -1,0 +1,9 @@
+/* Plugin-Oberfläche (nicht Site-CSS) */
+.webspace-publisher-report ul {
+	max-height: 14rem;
+	overflow-y: auto;
+	padding-left: 1.25rem;
+}
+.webspace-publisher-report h3 {
+	margin-top: 0.75rem;
+}

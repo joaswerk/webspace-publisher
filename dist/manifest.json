@@ -1,0 +1,9 @@
+{
+  "id": "webspace-publisher",
+  "name": "Webspace Publisher",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Publish explicitly selected vault content as static HTML pages (Phase 1: local export to _WebPublish/_build or a custom local folder).",
+  "author": "joaswerk",
+  "isDesktopOnly": true
+}

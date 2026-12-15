@@ -1,0 +1,23 @@
+{
+  "name": "obsidian-webspace-publisher",
+  "version": "0.1.0",
+  "description": "Publish selected Obsidian vault content as static HTML pages (Phase 1: local export).",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "dev": "node esbuild.config.mjs",
+    "typecheck": "tsc -noEmit -skipLibCheck",
+    "test": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs test && node --test dist-test/"
+  },
+  "keywords": [],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "builtin-modules": "^4.0.0",
+    "esbuild": "^0.24.0",
+    "obsidian": "^1.7.2",
+    "tslib": "^2.8.1",
+    "typescript": "^5.7.2"
+  }
+}
