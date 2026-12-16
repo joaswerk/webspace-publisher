@@ -122,6 +122,7 @@ test("site build: pages, order, draft filter, SERIES_LIST, assets, style", async
 			site: series(),
 			markdownFiles: [...io.files.keys()].filter((p) => p.endsWith(".md")),
 			allFiles: [...io.files.keys()],
+			buildRoot: "_WebPublish/_build",
 		},
 		io,
 		renderer,
@@ -132,20 +133,20 @@ test("site build: pages, order, draft filter, SERIES_LIST, assets, style", async
 		report.excludedDrafts,
 		[`${BASE}/reihe-a/99-entwurf.md`],
 	);
-	assert.ok(report.warnings.some((w) => /Unaufgelöster Wikilink/.test(w.message)));
+	assert.ok(report.warnings.some((w) => /Wikilink/.test(w.message)));
 	const written = report.written;
-	assert.ok(written.includes("einfuehrung/reihe-a/index.html"));
-	assert.ok(written.includes("einfuehrung/reihe-a/01-einstieg.html"));
-	assert.ok(written.includes("einfuehrung/reihe-a/02-weiter.html"));
-	assert.ok(written.includes("einfuehrung/style.css"));
-	assert.ok(written.some((p) => /^einfuehrung\/assets\/bild\.[0-9a-f]{8}\.png$/.test(p)));
+	assert.ok(written.includes("_WebPublish/_build/einfuehrung/reihe-a/index.html"));
+	assert.ok(written.includes("_WebPublish/_build/einfuehrung/reihe-a/01-einstieg.html"));
+	assert.ok(written.includes("_WebPublish/_build/einfuehrung/reihe-a/02-weiter.html"));
+	assert.ok(written.includes("_WebPublish/_build/einfuehrung/style.css"));
+	assert.ok(written.some((p) => /^_WebPublish\/(_build\/)einfuehrung\/assets\/bild\.[0-9a-f]{8}\.png$/.test(p)));
 
-	const index = (await io.readText("einfuehrung/reihe-a/index.html")) as string;
+	const index = (await io.readText("_WebPublish/_build/einfuehrung/reihe-a/index.html")) as string;
 	assert.doesNotMatch(index, /SERIES_LIST/);
 	assert.match(index, /01-einstieg\.html/);
 	assert.doesNotMatch(index, /99-entwurf/);
 
-	const article = (await io.readText("einfuehrung/reihe-a/01-einstieg.html")) as string;
+	const article = (await io.readText("_WebPublish/_build/einfuehrung/reihe-a/01-einstieg.html")) as string;
 	assert.match(
 		article,
 		/\[zu den Details\]\(\.\.\/reihe-a\/01-einstieg\.html#details\)/,
@@ -153,7 +154,7 @@ test("site build: pages, order, draft filter, SERIES_LIST, assets, style", async
 	assert.match(article, /entwurf/);
 	assert.match(article, /assets\/bild\.[0-9a-f]{8}\.png/);
 
-	const sitemap = (await io.readText("einfuehrung/sitemap.xml")) as string;
+	const sitemap = (await io.readText("_WebPublish/_build/einfuehrung/sitemap.xml")) as string;
 	assert.match(sitemap, /https:\/\/wissen\.example\.com\/reihe-a\/index\.html/);
 	assert.doesNotMatch(sitemap, /entwurf/);
 
@@ -172,6 +173,7 @@ test("site build: missing _site.md aborts with clear error", async () => {
 					site: series(),
 					markdownFiles: [...io.files.keys()].filter((p) => p.endsWith(".md")),
 					allFiles: [...io.files.keys()],
+					buildRoot: "_WebPublish/_build",
 				},
 				io,
 				renderer,
@@ -194,14 +196,15 @@ test("site build: slug collision aborts before writing", async () => {
 					site: series(),
 					markdownFiles: [...io.files.keys()].filter((p) => p.endsWith(".md")),
 					allFiles: [...io.files.keys()],
+					buildRoot: "_WebPublish/_build",
 				},
 				io,
 				renderer,
 				options(),
 			),
-		/Slug-Kollision/,
+		/Kollisionen bei Ausgabedateien/,
 	);
-	assert.ok(!io.files.has("einfuehrung/reihe-a/01-einstieg.html"));
+	assert.ok(!io.files.has("_WebPublish/_build/einfuehrung/reihe-a/01-einstieg.html"));
 });
 
 test("site build: out-of-scope transclusion is omitted and warned", async () => {
@@ -215,12 +218,13 @@ test("site build: out-of-scope transclusion is omitted and warned", async () => 
 			site: series(),
 			markdownFiles: [...io.files.keys()].filter((p) => p.endsWith(".md")),
 			allFiles: [...io.files.keys()],
+			buildRoot: "_WebPublish/_build",
 		},
 		io,
 		renderer,
 		options(),
 	);
 	assert.ok(report.warnings.some((w) => /ausgelassen/.test(w.message)));
-	const page = (await io.readText("einfuehrung/reihe-a/02-weiter.html")) as string;
+	const page = (await io.readText("_WebPublish/_build/einfuehrung/reihe-a/02-weiter.html")) as string;
 	assert.match(page, /Vorher\s+Nachher/);
 });

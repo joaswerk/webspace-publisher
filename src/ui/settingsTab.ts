@@ -88,6 +88,80 @@ export class WebspacePublisherSettingTab extends PluginSettingTab {
 					}),
 			);
 
+		containerEl.createEl("h3", { text: "Share-Ziel (Einzelnotiz-Freigaben)" });
+
+		new Setting(containerEl)
+			.setName("Öffentliche Share-Basis-URL")
+			.setDesc(
+				"Zentrales Link-Ziel für alle Einzelnotiz-Shares (Option A), z. B. https://share.example.com/. Wird nicht pro Notiz gesetzt.",
+			)
+			.addText((text) =>
+				text
+					.setPlaceholder("https://share.example.com/")
+					.setValue(this.plugin.settings.shareTarget.publicBaseUrl)
+					.onChange(async (value) => {
+						this.plugin.settings.shareTarget.publicBaseUrl = value;
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName("Remote-Pfad des Share-Ziels")
+			.setDesc(
+				"Zielpfad auf dem Webspace für Shares (z. B. /www/htdocs/account/share/). Wird für den Upload in Phase 3 verwendet.",
+			)
+			.addText((text) =>
+				text
+					.setValue(this.plugin.settings.shareTarget.remotePath)
+					.onChange(async (value) => {
+						this.plugin.settings.shareTarget.remotePath = value;
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName("Legal-Footer in Shares")
+			.setDesc(
+				"Impressum/Datenschutz in Shares anzeigen (Standard: EIN). Deaktivieren nur über diesen expliziten Schalter; Deaktivierung wird im Export kenntlich gemacht.",
+			)
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.shareFooterEnabled)
+					.onChange(async (value) => {
+						this.plugin.settings.shareFooterEnabled = value;
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		containerEl.createEl("h3", { text: "HTML-Snippet" });
+
+		new Setting(containerEl)
+			.setName("Snippet-Asset-Basis-URL")
+			.setDesc(
+				"Öffentliche Basis-URL für Asset-Verweise im Snippet (z. B. die veröffentlichte Site-URL). Fehlt sie und das Snippet enthält Assets, wird vor dem Kopieren gewarnt.",
+			)
+			.addText((text) =>
+				text
+					.setPlaceholder("https://wissen.example.com/")
+					.setValue(this.plugin.settings.snippetAssetBaseUrl)
+					.onChange(async (value) => {
+						this.plugin.settings.snippetAssetBaseUrl = value;
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName("Kompaktes Stylesheet ins Snippet einbetten")
+			.setDesc("Fügt einen <style>-Block mit präfixierten .aip-snippet-Regeln ein.")
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.snippetIncludeStyles)
+					.onChange(async (value) => {
+						this.plugin.settings.snippetIncludeStyles = value;
+						await this.plugin.saveSettings();
+					}),
+			);
+
 		const reset = new Setting(containerEl).setName("Standards zurücksetzen");
 		reset.addButton((btn) =>
 			btn.setButtonText("Zurücksetzen").onClick(async () => {

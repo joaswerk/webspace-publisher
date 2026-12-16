@@ -3,10 +3,11 @@
 Statischer HTML-Export ausdrücklich ausgewählter Vault-Inhalte nach dem Projektplan v5
 (`Projektplan_Obsidian_AllInkl_Publisher_v5.md`).
 
-## Stand: Phase 1 — Lokaler Export ohne Netzwerk
+## Stand: Phase 1 + 2 — Lokaler Export, Share-Links, HTML-Snippets
 
 Implementiert und getestet:
 
+- Verschachtelte Unterordner innerhalb einer Serie werden als Unterseiten exportiert (gespiegelte Pfade, tiefenabhängige relative Links)
 - `_site.md`-Konfiguration mit Schema/Defaults, Legal-URL-Vorrang (Projekt → Plugin-Standard `https://joaswerk.de`)
 - Site-/Serien-Erkennung unter `_WebPublish/sites/<site-id>/` (Serie = Unterordner mit `index.md`); fehlendes `_site.md` ist ein klarer Fehler
 - Deterministischer Slug (`NFC`, Kleinschreibung, `ä/ö/ü → ae/oe/ue`, `ß → ss`); Kollisionen brechen den Export ab (keine Suffixe)
@@ -22,7 +23,12 @@ Implementiert und getestet:
 - Exportpfad: Vault-Standard `_WebPublish/_build/` oder benutzerdefinierter lokaler Ordner (nicht erreichbar/beschreibbar = Abbruch, kein Vault-Fallback)
 - Exportbericht als Modal (Warnungen, Entwürfe, geschriebene Dateien)
 
-Noch nicht implementiert (Phase 2–4): Share-Links, HTML-Snippets, SFTP/FTPS-Upload, Manifest-Sync, Serververwaltung.
+## Phase 2 (neu)
+
+- **Share-Links:** Einzelnotiz als eigenständige Seite unter `s/<token>/index.html` mit kryptografischem Token (≥ 16 Zeichen, stabil je Notiz), `noindex, nofollow`, `.htaccess` (`Options -Indexes`, `X-Robots-Tag`), Legal-Footer (Standard EIN, nur explizit abschaltbar), optionalem Ablaufdatum (nur Markierung, Löschung nur nach Bestätigung), per-Share-Metadaten als eigene JSON-Datei im Plugin-Datenbereich
+- **HTML-Snippet:** „HTML-Snippet der aktuellen Notiz kopieren“ – Fragment ohne Dokumenthülle, präfixierte `.aip-snippet-*`-Klassen, absolute Asset-URLs über die konfigurierbare Basis-URL (Warnung vor dem Kopieren, wenn Assets vorhanden aber keine Basis-URL gesetzt ist)
+
+Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serververwaltung.
 
 ## Entwicklung
 

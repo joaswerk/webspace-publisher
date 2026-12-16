@@ -14,6 +14,7 @@ import {
 } from "../config/siteConfig";
 import { YamlParser } from "../config/frontmatter";
 import { SiteInfo } from "../discovery/siteScanner";
+import { CollisionError } from "../errors";
 import { assignSlugs, slugify } from "../slug";
 import {
 	BuildWarning,
@@ -71,6 +72,8 @@ export interface SiteBuildInput {
 	markdownFiles: string[];
 	/** All file paths in the vault (any type), vault-relative. */
 	allFiles: string[];
+	/** Output root for the build, relative to the IO root (e.g. "_WebPublish/_build" for the vault default, or an absolute path for a custom folder). */
+	buildRoot: string;
 }
 
 interface LoadedNote {
@@ -81,6 +84,22 @@ interface LoadedNote {
 	isIndex: boolean;
 }
 
+
+function registerOutput(
+	out: string,
+	source: string,
+	byOutput: Map<string, string>,
+	collisions: string[],
+): void {
+	const key = out.toLowerCase();
+	const existing = byOutput.get(key);
+	if (existing !== undefined) {
+		collisions.push(`"${out}": "${source}" kollidiert mit "${existing}"`);
+		return;
+	}
+	byOutput.set(key, source);
+}
+
 export async function buildSite(
 	input: SiteBuildInput,
 	io: BuildIO,
@@ -88,6 +107,7 @@ export async function buildSite(
 	options: BuildOptions,
 ): Promise<BuildReport> {
 	const { site, markdownFiles, allFiles } = input;
+	const buildBase = input.buildRoot.replace(/\/+$/, "");
 	const warnings: BuildWarning[] = [];
 	const warn = (sourcePath: string, message: string) =>
 		warnings.push({ sourcePath, message });
@@ -112,7 +132,7 @@ export async function buildSite(
 
 	const lookup: AssetLookup = createAssetLookup({ listAllFiles: () => allFiles });
 
-	const buildRoot = `${site.id}`;
+	const buildRoot = buildBase ? `${buildBase}/${site.id}` : site.id;
 	const seriesSlugs = assignSlugs(
 		site.series.map((s) => ({ key: s.seriesPath, label: s.name })),
 	);
@@ -132,9 +152,6 @@ export async function buildSite(
 				continue;
 			}
 			const rest = file.slice(series.seriesPath.length + 1);
-			if (rest.includes("/")) {
-				continue;
-			}
 			const raw = await io.readText(file);
 			if (raw === null) {
 				warn(file, `Notiz "${file}" konnte nicht gelesen werden und wird übersprungen.`);
@@ -147,7 +164,7 @@ export async function buildSite(
 			notes.push({
 				vaultPath: file,
 				fileName: rest,
-				baseName: rest.replace(/\.md$/i, ""),
+				baseName: (rest.split("/").pop() as string).replace(/\.md$/i, ""),
 				frontmatter: fm,
 				isIndex: false,
 			});
@@ -180,19 +197,51 @@ export async function buildSite(
 
 	const articleSlugs = new Map<string, string>();
 	{
-		const entries: Array<{ key: string; label: string }> = [];
+		articleSlugs.set(`${loadedSeries[0]?.seriesPath ?? ""}/index.md`, "index");
+		const problems: string[] = [];
 		for (const s of loadedSeries) {
-			entries.push({ key: `${s.seriesPath}/index.md`, label: "index" });
+			articleSlugs.set(`${s.seriesPath}/index.md`, "index");
 			for (const n of s.notes) {
-				entries.push({
-					key: n.vaultPath,
-					label: n.frontmatter.slug || n.baseName,
-				});
+				const slug = slugify(n.frontmatter.slug || n.baseName);
+				if (!slug) {
+					problems.push(
+						`"${n.vaultPath}" erzeugt einen leeren Slug (leeres Ergebnis ist ein Fehler)`,
+					);
+					continue;
+				}
+				articleSlugs.set(n.vaultPath, slug);
 			}
 		}
-		const slugs = assignSlugs(entries);
-		for (const [key, slug] of slugs) {
-			articleSlugs.set(key, slug);
+		if (problems.length > 0) {
+			throw new CollisionError(
+				`Leere Slugs nach Normalisierung - Export abgebrochen (keine automatische Suffix-Vergabe):\n${problems.join("\n")}`,
+			);
+		}
+	}
+
+	const articleOutput = new Map<string, string>();
+	{
+		const byOutput = new Map<string, string>();
+		const collisions: string[] = [];
+		for (const s of loadedSeries) {
+			const indexOut = `${buildRoot}/${s.slug}/index.html`;
+			registerOutput(indexOut, `${s.seriesPath}/index.md`, byOutput, collisions);
+			for (const n of s.notes) {
+				const relDir = n.fileName.includes("/")
+					? n.fileName.slice(0, n.fileName.lastIndexOf("/")).split("/").map((seg) => slugify(seg)).join("/")
+					: "";
+				const slug = articleSlugs.get(n.vaultPath) as string;
+				const out = relDir
+					? `${buildRoot}/${s.slug}/${relDir}/${slug}.html`
+					: `${buildRoot}/${s.slug}/${slug}.html`;
+				registerOutput(out, n.vaultPath, byOutput, collisions);
+				articleOutput.set(n.vaultPath, relDir ? `${s.slug}/${relDir}/${slug}.html` : `${s.slug}/${slug}.html`);
+			}
+		}
+		if (collisions.length > 0) {
+			throw new CollisionError(
+				`Kollisionen bei Ausgabedateien nach Normalisierung - Export abgebrochen (keine automatische Suffix-Vergabe):\n${collisions.join("\n")}`,
+			);
 		}
 	}
 
@@ -208,11 +257,10 @@ export async function buildSite(
 		noteTargets.set(indexTarget.path, indexTarget);
 		pushTarget(byBase, s.name, indexTarget);
 		for (const n of s.notes) {
-			const slug = articleSlugs.get(n.vaultPath) as string;
 			const target: NoteTarget = {
 				path: n.vaultPath,
 				title: n.frontmatter.title || n.baseName,
-				outputFile: `${s.slug}/${slug}.html`,
+				outputFile: articleOutput.get(n.vaultPath) as string,
 			};
 			noteTargets.set(n.vaultPath, target);
 			pushTarget(byBase, n.baseName, target);
@@ -225,8 +273,18 @@ export async function buildSite(
 		if (exact) {
 			return [exact];
 		}
-		const matches = byBase.get(t.toLowerCase()) ?? [];
-		return matches.length > 1 ? "ambiguous" : matches;
+		const byName = byBase.get(t.toLowerCase()) ?? [];
+		if (byName.length > 1) {
+			return "ambiguous";
+		}
+		if (byName.length === 1) {
+			return byName;
+		}
+		const suffix = `/${t}.md`.toLowerCase();
+		const bySuffix = [...noteTargets.values()].filter((nt) =>
+			nt.path.toLowerCase().endsWith(suffix),
+		);
+		return bySuffix.length === 1 ? bySuffix : "ambiguous";
 	}
 
 	const drafts: string[] = [];
@@ -286,8 +344,7 @@ export async function buildSite(
 
 	for (const s of loadedSeries) {
 		for (const n of s.notes) {
-			const slug = articleSlugs.get(n.vaultPath) as string;
-			const relOut = `${s.slug}/${slug}.html`;
+			const relOut = articleOutput.get(n.vaultPath) as string;
 			await io.ensureDir(pageOutDir(relOut));
 			const html = await renderNote({
 				notePath: n.vaultPath,
@@ -376,8 +433,7 @@ export async function buildSite(
 		for (const s of loadedSeries) {
 			urls.push(`${config.publicBaseUrl}${encodePath(`${s.slug}/index.html`)}`);
 			for (const n of s.notes) {
-				const slug = articleSlugs.get(n.vaultPath) as string;
-				urls.push(`${config.publicBaseUrl}${encodePath(`${s.slug}/${slug}.html`)}`);
+				urls.push(`${config.publicBaseUrl}${encodePath(articleOutput.get(n.vaultPath) as string)}`);
 			}
 		}
 		const today = new Date().toISOString().slice(0, 10);
@@ -405,7 +461,7 @@ export async function buildSite(
 			name: s.name,
 			articles: s.notes.map((n) => ({
 				title: n.frontmatter.title || n.baseName,
-				file: `${s.slug}/${articleSlugs.get(n.vaultPath)}.html`,
+				file: articleOutput.get(n.vaultPath) as string,
 			})),
 		})),
 		templateHtmlOrigin: templateSet.htmlOrigin,
