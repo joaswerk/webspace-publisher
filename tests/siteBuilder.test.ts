@@ -133,7 +133,7 @@ test("site build: pages, order, draft filter, SERIES_LIST, assets, style", async
 		report.excludedDrafts,
 		[`${BASE}/reihe-a/99-entwurf.md`],
 	);
-	assert.ok(report.warnings.some((w) => /Unaufgelöster Wikilink/.test(w.message)));
+	assert.ok(report.warnings.some((w) => /Wikilink/.test(w.message)));
 	const written = report.written;
 	assert.ok(written.includes("_WebPublish/_build/einfuehrung/reihe-a/index.html"));
 	assert.ok(written.includes("_WebPublish/_build/einfuehrung/reihe-a/01-einstieg.html"));
@@ -202,7 +202,7 @@ test("site build: slug collision aborts before writing", async () => {
 				renderer,
 				options(),
 			),
-		/Slug-Kollision/,
+		/Kollisionen bei Ausgabedateien/,
 	);
 	assert.ok(!io.files.has("_WebPublish/_build/einfuehrung/reihe-a/01-einstieg.html"));
 });

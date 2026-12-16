@@ -26,11 +26,18 @@ export interface AssetLookup {
 export function createAssetLookup(resolver: VaultFileResolver): AssetLookup {
 	const all = resolver.listAllFiles();
 	const byBase = new Map<string, string[]>();
+	const byStem = new Map<string, string[]>();
 	for (const f of all) {
 		const base = f.split("/").pop() as string;
-		const list = byBase.get(base.toLowerCase()) ?? [];
+		const lower = base.toLowerCase();
+		const list = byBase.get(lower) ?? [];
 		list.push(f);
-		byBase.set(base.toLowerCase(), list);
+		byBase.set(lower, list);
+		const dot = base.lastIndexOf(".");
+		const stem = dot > 0 ? base.slice(0, dot).toLowerCase() : lower;
+		const stemList = byStem.get(stem) ?? [];
+		stemList.push(f);
+		byStem.set(stem, stemList);
 	}
 	return {
 		resolve(target: string): string[] {
@@ -41,7 +48,13 @@ export function createAssetLookup(resolver: VaultFileResolver): AssetLookup {
 			if (all.includes(t)) {
 				return [t];
 			}
-			return byBase.get(t.toLowerCase()) ?? [];
+			const lower = t.toLowerCase();
+			const byName = byBase.get(lower);
+			if (byName) {
+				return byName;
+			}
+			// Obsidian wikilinks omit the extension: fall back to the file stem.
+			return byStem.get(lower) ?? [];
 		},
 	};
 }

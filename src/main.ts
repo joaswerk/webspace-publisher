@@ -5,6 +5,7 @@ import {
 	Component,
 	parseYaml,
 	DataAdapter,
+	ListedFiles,
 } from "obsidian";
 import fsSync from "fs";
 
@@ -18,6 +19,16 @@ import { ObsidianPageRenderer } from "./render/obsidianRenderer";
 import { PreviewModal } from "./ui/previewModal";
 import { PublishError, ValidationError } from "./errors";
 import { DEFAULT_STYLE_CSS, DEFAULT_TEMPLATE_HTML } from "./defaultTemplate";
+import {
+	getOrCreateShare,
+	listShares,
+	ShareMetadata,
+	ShareStorage,
+	shareIdFor,
+} from "./share/shareManager";
+import { buildShare } from "./export/shareBuilder";
+import { buildSnippet } from "./export/snippetBuilder";
+import { CreateShareModal, ShareListModal } from "./ui/shareModals";
 
 const WEB_PUBLISH_ROOT = "_WebPublish";
 
@@ -54,6 +65,176 @@ interface ExportScope {
 			name: "Alle Sites lokal exportieren",
 			callback: () => void this.exportAllSites(),
 		});
+		this.addCommand({
+			id: "publish-current-note-share",
+			name: "Aktuelle Notiz als Share exportieren/aktualisieren",
+			checkCallback: (checking) => {
+				if (checking) {
+					return this.app.workspace.getActiveFile() !== null;
+				}
+				return void this.publishCurrentShare();
+			},
+		});
+		this.addCommand({
+			id: "list-shares",
+			name: "Shares anzeigen (inkl. Ablaufstatus)",
+			callback: () => void this.showShares(),
+		});
+		this.addCommand({
+			id: "copy-current-note-snippet",
+			name: "HTML-Snippet der aktuellen Notiz kopieren",
+			checkCallback: (checking) => {
+				if (checking) {
+					return this.app.workspace.getActiveFile() !== null;
+				}
+				return void this.copyCurrentSnippet();
+			},
+		});
+	}
+
+	private shareStorage(): ShareStorage {
+		const base = `${this.manifest.dir}/shares`;
+		const adapter = this.app.vault.adapter;
+		return {
+			read: async (notePath) => {
+				try {
+					const raw = await adapter.read(`${base}/${shareIdFor(notePath)}.json`);
+					return JSON.parse(raw) as ShareMetadata;
+				} catch {
+					return null;
+				}
+			},
+			write: async (meta) => {
+				try {
+					await adapter.mkdir(base);
+				} catch {
+					// exists
+				}
+				await adapter.write(
+					`${base}/${shareIdFor(meta.notePath)}.json`,
+					JSON.stringify(meta, null, 2),
+				);
+			},
+			list: async () => {
+				const out: ShareMetadata[] = [];
+				let listed: ListedFiles | null = null;
+				try {
+					listed = await adapter.list(base);
+				} catch {
+					return out;
+				}
+				for (const n of listed?.files ?? []) {
+					if (!n.endsWith(".json")) {
+						continue;
+					}
+					try {
+						out.push(JSON.parse(await adapter.read(n)) as ShareMetadata);
+					} catch {
+						new Notice(
+							`Beschädigte Share-Metadaten: ${n}. Die Datei wird nicht still überschrieben oder gelöscht; bitte prüfen.`,
+						);
+					}
+				}
+				return out;
+			},
+			remove: async (notePath) => {
+				try {
+					await adapter.remove(`${base}/${shareIdFor(notePath)}.json`);
+				} catch {
+					// already gone
+				}
+			},
+		};
+	}
+
+	private async publishCurrentShare(): Promise<void> {
+		const active = this.app.workspace.getActiveFile();
+		if (!active) {
+			return;
+		}
+		try {
+			const notePath = normalizeVaultPath(active.path);
+			const raw = await this.app.vault.adapter.read(notePath);
+			const meta = await getOrCreateShare(notePath, {
+				storage: this.shareStorage(),
+				targetProfile: "plugin-settings",
+				publicBaseUrl: this.settings.shareTarget.publicBaseUrl,
+				footerEnabled: this.settings.shareFooterEnabled,
+			});
+			const { root, io } = this.resolveBuildRoot();
+			const allFiles = this.app.vault.getFiles().map((f: TFile) => normalizeVaultPath(f.path));
+			const result = await buildShare({
+				notePath,
+				raw,
+				io,
+				renderer: new ObsidianPageRenderer(this.app, new Component()),
+				buildRoot: root,
+				allFiles,
+				options: {
+					token: meta.token,
+					publicBaseUrl: meta.publicBaseUrl,
+					footerEnabled: meta.footerEnabled,
+					impressumUrl: this.settings.defaultLegalUrls.impressum,
+					datenschutzUrl: this.settings.defaultLegalUrls.datenschutz,
+					expiresAt: meta.expiresAt,
+				},
+				parseYaml: parseYaml as unknown as (raw: string) => Record<string, unknown>,
+			});
+			new CreateShareModal(this.app, meta, result).open();
+		} catch (e) {
+			this.reportError("Share-Export", e);
+		}
+	}
+
+	private async showShares(): Promise<void> {
+		try {
+			const items = await listShares(this.shareStorage());
+			new ShareListModal(this.app, items, {
+				onDelete: async (meta: ShareMetadata) => {
+					await this.shareStorage().remove(meta.notePath);
+				},
+			}).open();
+		} catch (e) {
+			this.reportError("Share-Übersicht", e);
+		}
+	}
+
+	private async copyCurrentSnippet(): Promise<void> {
+		const active = this.app.workspace.getActiveFile();
+		if (!active) {
+			return;
+		}
+		try {
+			const notePath = normalizeVaultPath(active.path);
+			const raw = await this.app.vault.adapter.read(notePath);
+			const allFiles = this.app.vault.getFiles().map((f: TFile) => normalizeVaultPath(f.path));
+			const result = await buildSnippet({
+				raw,
+				notePath,
+				renderer: new ObsidianPageRenderer(this.app, new Component()),
+				allFiles,
+				parseYaml: parseYaml as unknown as (raw: string) => Record<string, unknown>,
+				assetBaseUrl: this.settings.snippetAssetBaseUrl,
+				includeStyles: this.settings.snippetIncludeStyles,
+				readBinary: (p) => new VaultBuildIO(this.app.vault.adapter).readBinary(p),
+			});
+			if (result.assetBaseUrlMissing) {
+				new Notice(
+					"Das Snippet enthält Bilder/Dateien, aber es ist keine öffentliche Asset-Basis-URL gesetzt. Bitte unter Einstellungen → Webspace Publisher → 'Snippet-Asset-Basis-URL' eine URL eintragen (z. B. die öffentliche Site-URL); die Asset-Verweise im Snippet sind sonst relativ.",
+					0,
+				);
+			}
+			if (result.warnings.length > 0) {
+				new Notice(
+					`Snippet-Hinweise:\n${result.warnings.slice(0, 5).join("\n")}`,
+					0,
+				);
+			}
+			await navigator.clipboard.writeText(result.html);
+			new Notice("HTML-Snippet in die Zwischenablage kopiert.");
+		} catch (e) {
+			this.reportError("Snippet-Kopieren", e);
+		}
 	}
 
 	onunload(): void {}
