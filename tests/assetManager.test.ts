@@ -56,3 +56,12 @@ test("asset URL is percent-encoded and depth-aware", () => {
 		"assets/gr%C3%BC%C3%9Fe%20b.png",
 	);
 });
+
+test("asset lookup tolerates path-like references", () => {
+	const lookup = createAssetLookup({
+		listAllFiles: () => ["Archiv/attachments/pic.png", "andere/pic2.png"],
+	});
+	assert.deepEqual(lookup.resolve("attachments/pic.png"), ["Archiv/attachments/pic.png"]);
+	assert.deepEqual(lookup.resolve("../../attachments/pic.png"), ["Archiv/attachments/pic.png"]);
+	assert.deepEqual(lookup.resolve("irgendwo/pic2.png"), ["andere/pic2.png"]);
+});

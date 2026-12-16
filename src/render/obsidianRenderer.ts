@@ -1,43 +1,82 @@
-import { App, Component, MarkdownRenderer, Notice, TFile, Vault } from "obsidian";
+import {
+	App,
+	Component,
+	MarkdownRenderer,
+	Notice,
+	TFile,
+	Vault,
+	finishRenderMath,
+} from "obsidian";
 import { PageRenderer } from "../export/siteBuilder";
 
+const RENDER_TIMEOUT_MS = 5000;
+const POLL_MS = 50;
+
 /**
- * Renders markdown with Obsidian's own renderer (plan section 5.1):
- * MarkdownRenderer.render is awaited, the render component is loaded and
- * unloaded in `finally`, and the finished DOM is serialized only after
- * rendering completed. Async embed completion is given one microtask turn;
- * remaining renderer-plugin gaps are reported as warnings upstream.
+ * Renders markdown with Obsidian's own renderer (plan section 5.1): the
+ * render component is loaded for the duration of the render and unloaded in
+ * `finally`; the element is attached (hidden) so renderer plugins that need a
+ * live DOM work; the DOM is serialized only after math rendering finished and
+ * async embeds are loaded. Anything that cannot be confirmed as finished is
+ * reported as a warning instead of being exported silently.
  */
 export class ObsidianPageRenderer implements PageRenderer {
-	constructor(
-		private readonly app: App,
-		private readonly component: Component,
-	) {}
+	constructor(private readonly app: App) {}
 
-	async render(markdown: string, sourcePath: string): Promise<string> {
+	async render(
+		markdown: string,
+		sourcePath: string,
+		warn?: (message: string) => void,
+	): Promise<string> {
+		const component = new Component();
+		component.load();
 		const el = createEl("div");
 		el.addClass("aip-render-root");
+		el.style.position = "absolute";
+		el.style.left = "-10000px";
+		el.style.top = "0";
+		el.style.width = "800px";
+		activeDocument.body.appendChild(el);
 		try {
-			await MarkdownRenderer.render(
-				this.app,
-				markdown,
-				el,
-				sourcePath,
-				this.component,
-			);
-			await settleAsyncEmbeds();
+			await MarkdownRenderer.render(this.app, markdown, el, sourcePath, component);
+			await finishRenderMath();
+			const settled = await waitForEmbeds(el);
+			if (!settled) {
+				warn?.(
+					`Eingebettete Inhalte in "${sourcePath}" waren nach ${RENDER_TIMEOUT_MS / 1000} s noch nicht vollständig geladen - Export an dieser Stelle möglicherweise unvollständig.`,
+				);
+			}
+			if (el.querySelector("code.language-mermaid")) {
+				warn?.(
+					`Mermaid-Diagramm in "${sourcePath}" wurde nicht als Grafik gerendert und erscheint als Code-Block.`,
+				);
+			}
 			return el.innerHTML;
 		} catch (e) {
-			new Notice(
-				`Rendering fehlgeschlagen für "${sourcePath}": ${String(e)}`,
-			);
+			new Notice(`Rendering fehlgeschlagen für "${sourcePath}": ${String(e)}`);
 			throw e;
+		} finally {
+			component.unload();
+			el.remove();
 		}
 	}
 }
 
-async function settleAsyncEmbeds(): Promise<void> {
-	await new Promise<void>((resolve) => setTimeout(resolve, 0));
+/** Polls until no embed is still loading; false on timeout. */
+async function waitForEmbeds(el: HTMLElement): Promise<boolean> {
+	const deadline = Date.now() + RENDER_TIMEOUT_MS;
+	await sleep(0);
+	while (el.querySelector(".is-loading, .internal-embed:not(.is-loaded)")) {
+		if (Date.now() > deadline) {
+			return false;
+		}
+		await sleep(POLL_MS);
+	}
+	return true;
+}
+
+function sleep(ms: number): Promise<void> {
+	return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
 export function findVaultFile(vault: Vault, path: string): TFile | null {

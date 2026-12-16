@@ -352,3 +352,79 @@ test("site build: partial export writes one series but keeps full menu and sitem
 	assert.match(sitemap, /reihe-a\/index\.html/);
 	assert.match(sitemap, /reihe-b\/index\.html/);
 });
+
+test("site build: robots noindex writes no sitemap", async () => {
+	const io = setupVault();
+	const out = new MemTarget();
+	io.files.set(
+		`${BASE}/_site.md`,
+		`---\nsite_name: "X"\nsite_id: "${SITE}"\npublic_base_url: "https://wissen.example.com/"\nremote_path: "/w/"\nrobots: "noindex, nofollow"\n---\n`,
+	);
+	await buildSite(
+		{
+			site: series(),
+			markdownFiles: [...io.files.keys()].filter((p) => p.endsWith(".md")),
+			allFiles: [...io.files.keys()],
+		},
+		io,
+		out,
+		renderer,
+		options(),
+	);
+	assert.ok(!out.files.has("einfuehrung/sitemap.xml"));
+});
+
+test("site build: markdown image is exported as asset and tables are wrapped", async () => {
+	const io = setupVault();
+	const out = new MemTarget();
+	io.files.set(
+		`${BASE}/reihe-a/02-weiter.md`,
+		'---\ntitle: "Teil 2"\norder: 2\n---\n\n![Foto](bibliothek/bild.png)\n',
+	);
+	const tableRenderer: PageRenderer = {
+		render: async (md) =>
+			`<p>${md}</p><table><tr><td>1</td></tr></table>`,
+	};
+	const report = await buildSite(
+		{
+			site: series(),
+			markdownFiles: [...io.files.keys()].filter((p) => p.endsWith(".md")),
+			allFiles: [...io.files.keys()],
+		},
+		io,
+		out,
+		tableRenderer,
+		options(),
+	);
+	assert.ok(report.written.some((p) => /assets\/bild\.[0-9a-f]{8}\.png$/.test(p)));
+	const page = out.text("einfuehrung/reihe-a/02-weiter.html");
+	assert.match(page, /\.\.\/assets\/bild\.[0-9a-f]{8}\.png/);
+	assert.match(page, /<div class="aip-table-wrapper"><table>/);
+});
+
+test("site build: description fallback comes from the body, not the front matter", async () => {
+	const io = setupVault();
+	const out = new MemTarget();
+	io.files.set(
+		`${BASE}/reihe-a/02-weiter.md`,
+		'---\ntitle: "Teil 2"\norder: 2\n---\n\nErster Satz des Artikels.\n',
+	);
+	io.files.set(
+		"_WebPublish/_templates/default/template.html",
+		'<html><head><meta name="description" content="{{DESCRIPTION}}"></head><body>{{CONTENT}}</body></html>',
+	);
+	await buildSite(
+		{
+			site: series(),
+			markdownFiles: [...io.files.keys()].filter((p) => p.endsWith(".md")),
+			allFiles: [...io.files.keys()],
+		},
+		io,
+		out,
+		renderer,
+		options(),
+	);
+	const page = out.text("einfuehrung/reihe-a/02-weiter.html");
+	assert.match(page, /content="Erster Satz des Artikels\./);
+	assert.doesNotMatch(page, /title:/);
+});

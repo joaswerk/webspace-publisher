@@ -35,6 +35,29 @@ export interface LinkContext {
 }
 
 const WIKILINK_RE = /(!?)\[\[([^\][\n]+?)\]\]/g;
+const MD_IMAGE_RE = /(!\[[^\]\n]*\])\(<?([^)\s>]+)>?\)/g;
+const IMAGE_SIZE_RE = /^\d+(x\d+)?$/;
+
+/** Text token for a pending PDF embed; survives Obsidian's renderer (HTML comments may not). */
+export function pdfToken(id: string): string {
+	return `@@AIP-PDF-${id}@@`;
+}
+
+/**
+ * Apply `fn` only to the parts of a markdown source that are not fenced code
+ * blocks or inline code, so wikilinks/images inside code stay literal.
+ */
+export function mapOutsideCode(source: string, fn: (text: string) => string): string {
+	const CODE_RE = /^(```|~~~)[^\n]*\n[\s\S]*?^\1[ \t]*$|`[^`\n]+`/gm;
+	let out = "";
+	let last = 0;
+	for (const m of source.matchAll(CODE_RE)) {
+		const start = m.index as number;
+		out += fn(source.slice(last, start)) + m[0];
+		last = start + m[0].length;
+	}
+	return out + fn(source.slice(last));
+}
 
 /**
  * Pre-render wikilink handling on the markdown source (plan section 5.2/5.3):
@@ -52,6 +75,33 @@ export function resolveWikilinksInSource(
 	source: string,
 	ctx: LinkContext,
 ): string {
+	return mapOutsideCode(source, (text) =>
+		resolveWikilinksInText(rewriteMarkdownImages(text, ctx), ctx),
+	);
+}
+
+/**
+ * `![alt](path/to/pic.png)` -> same image pointing at the exported, hashed
+ * asset. External URLs and data URIs are left alone; unresolved paths are
+ * left as written (the asset manifest already reports missing files).
+ */
+function rewriteMarkdownImages(text: string, ctx: LinkContext): string {
+	return text.replace(MD_IMAGE_RE, (full, head: string, url: string) => {
+		if (/^(https?:|data:|#|mailto:)/i.test(url)) {
+			return full;
+		}
+		let decoded = url;
+		try {
+			decoded = decodeURIComponent(url);
+		} catch {
+			// keep raw
+		}
+		const asset = ctx.assetUrl(decoded);
+		return asset === null ? full : `${head}(${asset})`;
+	});
+}
+
+function resolveWikilinksInText(source: string, ctx: LinkContext): string {
 	return source.replace(
 		WIKILINK_RE,
 		(full, embed: string, innerRaw: string) => {
@@ -104,9 +154,12 @@ function resolveEmbed(
 	if (asset !== null) {
 		if (/\.pdf$/i.test(noteRef)) {
 			const marker = ctx.registerPdf(noteRef);
-			return `<!--AIP-PDF:${marker}-->`;
+			return pdfToken(marker);
 		}
-		return `![${alias || noteRef}](${asset})`;
+		const name = noteRef.replace(/^.*\//, "");
+		// `![[pic.png|300]]` / `![[pic.png|300x200]]`: the alias is a size, not alt text.
+		const alt = IMAGE_SIZE_RE.test(alias) ? `${name}|${alias}` : alias || name;
+		return `![${alt}](${asset})`;
 	}
 	const resolved = ctx.resolveNote(noteRef);
 	if (resolved === "ambiguous") {

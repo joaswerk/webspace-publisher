@@ -41,7 +41,24 @@ export function createAssetLookup(resolver: VaultFileResolver): AssetLookup {
 			if (all.includes(t)) {
 				return [t];
 			}
-			return byBase.get(t.toLowerCase()) ?? [];
+			const byName = byBase.get(t.toLowerCase());
+			if (byName && byName.length > 0) {
+				return byName;
+			}
+			if (!t.includes("/")) {
+				return [];
+			}
+			// Path-like reference (e.g. "attachments/pic.png" or "../img/pic.png"):
+			// try a suffix match on the vault path, then the bare file name.
+			const clean = t.replace(/^(\.\.\/)+/, "").toLowerCase();
+			const suffix = all.filter(
+				(f) => f.toLowerCase() === clean || f.toLowerCase().endsWith(`/${clean}`),
+			);
+			if (suffix.length > 0) {
+				return suffix;
+			}
+			const base = (t.split("/").pop() as string).toLowerCase();
+			return byBase.get(base) ?? [];
 		},
 	};
 }

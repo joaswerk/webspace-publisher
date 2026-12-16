@@ -92,13 +92,23 @@ body {
   overflow-wrap: anywhere;
 }
 .aip-table-wrapper { overflow-x: auto; }
-.aip-callout {
+.aip-article .callout {
   border: 1px solid var(--aip-border);
   border-left: 4px solid var(--aip-accent);
   border-radius: 6px;
   padding: 0.75rem 1rem;
   margin: 1rem 0;
+  background: var(--aip-code-bg);
 }
+.aip-article .callout-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+.aip-article .callout-icon { display: none; }
+.aip-article .callout-content > :first-child { margin-top: 0.5rem; }
+.aip-article .callout-content > :last-child { margin-bottom: 0; }
 .aip-series-list { padding-left: 1.25rem; }
 .aip-pager {
   display: flex;

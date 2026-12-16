@@ -19,7 +19,10 @@ Implementiert und getestet:
 - Vorlage mit Platzhaltervertrag (`{{TITLE}}` … `{{CONTENT}}`), Escaping außerhalb des Contents, Sanitization (Skripte, Event-Handler, `javascript:`-URLs, iframes)
 - Template-Auflösung: `template_dir` → `template/` im Site-Ordner → `_WebPublish/_templates/default/`
 - `style.css` am Site-Root, relative Pfade aus der Seitentiefe, `sitemap.xml` für indexierbare Sites
-- Exportpfad: Vault-Standard `_WebPublish/_build/` oder benutzerdefinierter lokaler Ordner (nicht erreichbar/beschreibbar = Abbruch, kein Vault-Fallback)
+- Exportpfad: Vault-Standard `_WebPublish/_build/<site-id>/` oder benutzerdefinierter lokaler Ordner `<Ordner>/<site-id>/` (nicht erreichbar/beschreibbar = Abbruch, kein Vault-Fallback); Quellen werden immer aus dem Vault gelesen, geschrieben wird nur ins Ziel
+- Slug-Prüfung pro Serie (gleiche Artikelnamen in verschiedenen Serien sind erlaubt); Teilexport einer Serie baut Menü und Sitemap trotzdem aus allen Serien
+- Markdown-Bilder `![](pfad.png)` und `![[bild.png|300]]` werden auf exportierte Assets umgeschrieben; Wikilinks in Code bleiben unverändert; `app://`-/`file://`-URLs werden entfernt und gemeldet
+- Renderer lädt/entlädt seine Komponente und wartet auf Embeds (Timeout 5 s mit Warnung); Tabellen scrollbar, Obsidian-UI-Reste (Kopieren-Button, Fold-Icons) entfernt; `robots: noindex` erzeugt keine Sitemap
 - Exportbericht als Modal (Warnungen, Entwürfe, geschriebene Dateien)
 
 Noch nicht implementiert (Phase 2–4): Share-Links, HTML-Snippets, SFTP/FTPS-Upload, Manifest-Sync, Serververwaltung.
@@ -28,7 +31,7 @@ Noch nicht implementiert (Phase 2–4): Share-Links, HTML-Snippets, SFTP/FTPS-Up
 
 ```bash
 npm install
-npm run test     # Typecheck + Tests (node:test, 43 Tests)
+npm run test     # Typecheck + Tests (node:test, 61 Tests)
 npm run build    # installierbares Bundle in dist/ (main.js, manifest.json, styles.css)
 npm run dev      # esbuild watch
 ```

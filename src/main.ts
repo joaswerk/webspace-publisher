@@ -2,7 +2,6 @@ import {
 	Plugin,
 	TFile,
 	Notice,
-	Component,
 	parseYaml,
 	DataAdapter,
 } from "obsidian";
@@ -105,6 +104,15 @@ interface ExportScope {
 		};
 	}
 
+	/** Like scan(), but never throws - for command availability checks. */
+	private scanQuiet(): SiteInfo[] {
+		try {
+			return this.scan().sites;
+		} catch {
+			return [];
+		}
+	}
+
 	private scan(): { sites: SiteInfo[] } {
 		const files = this.app.vault
 			.getMarkdownFiles()
@@ -118,7 +126,7 @@ interface ExportScope {
 			return null;
 		}
 		const activePath = normalizeVaultPath(active.path);
-		const { sites } = this.scan();
+		const sites = checking ? this.scanQuiet() : this.scan().sites;
 		for (const site of sites) {
 			for (const series of site.series) {
 				if (activePath.startsWith(`${series.seriesPath}/`)) {
@@ -135,7 +143,7 @@ interface ExportScope {
 			return null;
 		}
 		const activePath = normalizeVaultPath(active.path);
-		const { sites } = this.scan();
+		const sites = checking ? this.scanQuiet() : this.scan().sites;
 		for (const site of sites) {
 			if (activePath.startsWith(`${site.sitePath}/`)) {
 				return checking ? ({} as ExportScope) : { label: site.id, site };
@@ -153,10 +161,7 @@ interface ExportScope {
 			const { label: rootLabel, target } = this.resolveBuildRoot();
 			const source: SourceIO = new VaultIO(this.app.vault.adapter);
 			const { markdownFiles, allFiles } = this.listFiles();
-			const renderer: PageRenderer = new ObsidianPageRenderer(
-				this.app,
-				new Component(),
-			);
+			const renderer: PageRenderer = new ObsidianPageRenderer(this.app);
 			const reports: BuildReport[] = [];
 			for (const site of targets) {
 				if (onlySeriesPath && !site.series.some((s) => s.seriesPath === onlySeriesPath)) {
@@ -216,8 +221,15 @@ interface ExportScope {
 	}
 
 	private async exportCurrentSeries(): Promise<void> {
-		const scope = this.currentSeriesScope(false);
+		let scope: ExportScope | null;
+		try {
+			scope = this.currentSeriesScope(false);
+		} catch (e) {
+			this.reportError("Export der Serie", e);
+			return;
+		}
 		if (!scope || !scope.site || !scope.seriesPath) {
+			new Notice("Die aktive Notiz gehört zu keiner Serie unter _WebPublish/sites/.");
 			return;
 		}
 		await this.runExport(
@@ -228,15 +240,28 @@ interface ExportScope {
 	}
 
 	private async exportCurrentSite(): Promise<void> {
-		const scope = this.currentSiteScope(false);
+		let scope: ExportScope | null;
+		try {
+			scope = this.currentSiteScope(false);
+		} catch (e) {
+			this.reportError("Export der Site", e);
+			return;
+		}
 		if (!scope || !scope.site) {
+			new Notice("Die aktive Notiz gehört zu keiner Site unter _WebPublish/sites/.");
 			return;
 		}
 		await this.runExport(`Export der Site "${scope.label}"`, [scope.site]);
 	}
 
 	private async exportAllSites(): Promise<void> {
-		const { sites } = this.scan();
+		let sites: SiteInfo[];
+		try {
+			sites = this.scan().sites;
+		} catch (e) {
+			this.reportError("Export aller Sites", e);
+			return;
+		}
 		if (sites.length === 0) {
 			new Notice("Keine exportierbaren Sites gefunden.");
 			return;

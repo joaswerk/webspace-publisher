@@ -48,28 +48,75 @@ export function injectHeadingIds(html: string, sourcePath: string): string {
 }
 
 /**
- * Replace PDF markers (`<!--AIP-PDF:<id>-->`) with either a mobile-friendly
- * open/download link (default) or an iframe with title and fallback link when
- * pdf_embed is explicitly enabled (plan section 5.6).
+ * Replace PDF tokens (`@@AIP-PDF-<id>@@`, see linkResolver.pdfToken) with
+ * either a mobile-friendly open/download link (default) or an iframe with
+ * title and fallback link when pdf_embed is explicitly enabled (plan 5.6).
+ * A token alone in a paragraph replaces the whole paragraph.
  */
 export function replacePdfMarkers(
 	html: string,
 	resolve: (id: string) => { url: string; title: string } | null,
 	pdfEmbed: boolean,
 ): string {
+	const render = (id: string, inline: boolean): string => {
+		const pdf = resolve(id);
+		if (!pdf) {
+			return "";
+		}
+		const url = escapeAttr(pdf.url);
+		const title = escapeHtml(pdf.title);
+		if (!pdfEmbed) {
+			const link = `<a class="aip-pdf-link" href="${url}" target="_blank" rel="noopener">📄 ${title} öffnen (PDF)</a>`;
+			return inline ? link : `<p>${link}</p>`;
+		}
+		return `<figure class="aip-pdf-embed"><iframe src="${url}" title="${title}"></iframe><figcaption>PDF-Einbettung ist auf Mobilgeräten unzuverlässig: <a href="${url}" target="_blank" rel="noopener">${title} öffnen</a></figcaption></figure>`;
+	};
+	return html
+		.replace(
+			/<p\b[^>]*>\s*@@AIP-PDF-(\w+)@@\s*<\/p>/g,
+			(_full, id: string) => render(id, false),
+		)
+		.replace(/@@AIP-PDF-(\w+)@@/g, (_full, id: string) => render(id, true));
+}
+
+/**
+ * Remove Obsidian UI chrome that the renderer adds for the app but that has
+ * no meaning in a static page (copy button, collapse indicators, fold icon).
+ */
+export function stripObsidianChrome(html: string): string {
+	return html
+		.replace(/<button\b[^>]*\bcopy-code-button\b[^>]*>[\s\S]*?<\/button>/gi, "")
+		.replace(
+			/<div\b[^>]*class="[^"]*\b(?:[a-z-]*collapse-indicator|callout-fold|edit-block-button)\b[^"]*"[^>]*>[\s\S]*?<\/div>/gi,
+			"",
+		);
+}
+
+/** Wrap tables so they can scroll horizontally on narrow viewports (plan 6). */
+export function wrapTables(html: string): string {
 	return html.replace(
-		/<!--AIP-PDF:([^>-]+)-->/g,
-		(full, id: string) => {
-			const pdf = resolve(id);
-			if (!pdf) {
-				return "";
-			}
-			const url = escapeAttr(pdf.url);
-			const title = escapeHtml(pdf.title);
-			if (!pdfEmbed) {
-				return `<p><a class="aip-pdf-link" href="${url}" target="_blank" rel="noopener">📄 ${title} öffnen (PDF)</a></p>`;
-			}
-			return `<figure class="aip-pdf-embed"><iframe src="${url}" title="${title}"></iframe><figcaption>PDF-Einbettung ist auf Mobilgeräten unzuverlässig: <a href="${url}" target="_blank" rel="noopener">${title} öffnen</a></figcaption></figure>`;
+		/<table\b[\s\S]*?<\/table>/gi,
+		(table) => `<div class="aip-table-wrapper">${table}</div>`,
+	);
+}
+
+/**
+ * Obsidian-internal URLs (app://, file://, ...) must never end up in the
+ * export - they expose local paths and do not work online. The attribute is
+ * removed and the page is reported.
+ */
+export function neutralizeLocalUrls(
+	html: string,
+	warn: (message: string) => void,
+): string {
+	return html.replace(
+		/\s(src|href)\s*=\s*(?:"((?:app|file|capacitor|obsidian):[^"]*)"|'((?:app|file|capacitor|obsidian):[^']*)')/gi,
+		(_full, attr: string, dq?: string, sq?: string) => {
+			const scheme = ((dq ?? sq) as string).split(":")[0].toLowerCase();
+			warn(
+				`Lokale URL (${scheme}://) in ${attr}-Attribut entfernt - das Bild/der Link ist im Export nicht verfügbar (Datei im Vault vorhanden und eingebettet?).`,
+			);
+			return "";
 		},
 	);
 }
@@ -86,6 +133,7 @@ export function replaceSeriesList(
 	if (!html.includes("SERIES_LIST")) {
 		return [html, false];
 	}
+	const paragraph = /<p\b[^>]*>\s*SERIES_LIST\s*<\/p>/;
 	const items = articles
 		.map(
 			(a) =>
@@ -95,5 +143,11 @@ export function replaceSeriesList(
 	const list = articles.length
 		? `<ul class="aip-series-list">\n${items}\n</ul>`
 		: `<p class="aip-series-list aip-series-list--empty">Diese Serie enthält noch keine veröffentlichten Artikel.</p>`;
-	return [html.replace("SERIES_LIST", () => list), true];
+	// A marker alone in a paragraph replaces the whole paragraph (no <ul> inside <p>).
+	return [
+		paragraph.test(html)
+			? html.replace(paragraph, () => list)
+			: html.replace("SERIES_LIST", () => list),
+		true,
+	];
 }

@@ -26,8 +26,11 @@ import {
 import { replaceTemplatePlaceholders } from "../render/placeholder";
 import {
 	injectHeadingIds,
+	neutralizeLocalUrls,
 	replacePdfMarkers,
 	replaceSeriesList,
+	stripObsidianChrome,
+	wrapTables,
 } from "../render/postprocess";
 import { sanitizeHtml } from "../security/htmlSanitizer";
 import { resolveTemplate, TemplateReader } from "../templates/templateResolver";
@@ -49,7 +52,12 @@ export interface TargetIO {
 }
 
 export interface PageRenderer {
-	render(markdown: string, sourcePath: string): Promise<string>;
+	/** `warn` reports anything the renderer could not complete (async embeds, diagrams). */
+	render(
+		markdown: string,
+		sourcePath: string,
+		warn?: (message: string) => void,
+	): Promise<string>;
 }
 
 export interface BuildOptions {
@@ -401,7 +409,7 @@ export async function buildSite(
 		}
 	}
 
-	if (config.indexed && config.robots.includes("index")) {
+	if (config.indexed && !/noindex/i.test(config.robots)) {
 		const urls: string[] = [];
 		for (const s of loadedSeries) {
 			urls.push(`${config.publicBaseUrl}${encodePath(`${s.slug}/index.html`)}`);
@@ -489,11 +497,15 @@ function collectEmbeds(
 		}
 	}
 	for (const m of raw.matchAll(MD_IMAGE_RE)) {
-		const url = m[1];
+		const url = m[1].replace(/^<|>$/g, "");
 		if (/^(https?:|data:|#|mailto:)/i.test(url)) {
 			continue;
 		}
-		out.add(url);
+		try {
+			out.add(decodeURIComponent(url));
+		} catch {
+			out.add(url);
+		}
 	}
 }
 
@@ -584,9 +596,12 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 
 	const body = frontmatter.body;
 	const preprocessed = resolveWikilinksInSource(body, ctx);
-	const rendered = await renderer.render(preprocessed, notePath);
+	const rendered = await renderer.render(preprocessed, notePath, (m) => warn(notePath, m));
 
 	let html = sanitizeHtml(rendered);
+	html = neutralizeLocalUrls(html, (m) => warn(notePath, m));
+	html = stripObsidianChrome(html);
+	html = wrapTables(html);
 	html = injectHeadingIds(html, notePath);
 	html = replacePdfMarkers(
 		html,
@@ -636,7 +651,7 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 
 	const menu = buildMenu(config, args.loadedSeries, series, relPrefix);
 	const metaLine = config.includeMetaLine
-		? buildMetaLine(frontmatter, raw)
+		? buildMetaLine(frontmatter, frontmatter.body)
 		: "";
 	const prevNext = buildPrevNext(series, notePath, resolveNote, relPrefix, config);
 	const footer = buildFooter(config);
@@ -650,7 +665,7 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 		: "";
 	const description =
 		frontmatter.description ||
-		stripMarkdown(raw.slice(0, 200)).trim();
+		stripMarkdown(frontmatter.body.slice(0, 400)).trim().slice(0, 200);
 
 	return replaceTemplatePlaceholders(args.templateSet.templateHtml, {
 		TITLE: { escaped: title },
@@ -769,7 +784,6 @@ function buildFooter(config: SiteConfig): string {
 
 function stripMarkdown(s: string): string {
 	return s
-		.replace(/---[\s\S]*?---/, "")
 		.replace(/[#>*_`\[\]!-]/g, " ")
 		.replace(/\s+/g, " ");
 }

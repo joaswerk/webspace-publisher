@@ -99,3 +99,41 @@ test("in-scope transclusion is kept for the renderer", () => {
 	const out = resolveWikilinksInSource("![[01-einstieg]]", ctx);
 	assert.equal(out, "![[01-einstieg]]");
 });
+
+function withAssets(map: Record<string, string>) {
+	const { ctx, warnings } = makeContext({}, new Set());
+	ctx.assetUrl = (t) => map[t] ?? null;
+	return { ctx, warnings };
+}
+
+test("markdown images are rewritten to the exported asset URL", () => {
+	const { ctx } = withAssets({ "attachments/Mein Bild.png": "../assets/Mein-Bild.abcd1234.png" });
+	const out = resolveWikilinksInSource(
+		"Text ![Alt|300](attachments/Mein%20Bild.png) und ![ext](https://example.com/a.png)",
+		ctx,
+	);
+	assert.match(out, /!\[Alt\|300\]\(\.\.\/assets\/Mein-Bild\.abcd1234\.png\)/);
+	assert.match(out, /!\[ext\]\(https:\/\/example\.com\/a\.png\)/);
+});
+
+test("image embed with size alias keeps the size, not alt text", () => {
+	const { ctx } = withAssets({ "bild.png": "../assets/bild.1234abcd.png" });
+	const out = resolveWikilinksInSource("![[bild.png|300]] ![[bild.png|Ein Foto]]", ctx);
+	assert.match(out, /!\[bild\.png\|300\]\(\.\.\/assets\/bild\.1234abcd\.png\)/);
+	assert.match(out, /!\[Ein Foto\]\(/);
+});
+
+test("PDF embed becomes a text token", () => {
+	const { ctx } = withAssets({ "doc.pdf": "../assets/doc.1234abcd.pdf" });
+	assert.equal(resolveWikilinksInSource("![[doc.pdf]]", ctx), "@@AIP-PDF-pdf0@@");
+});
+
+test("wikilinks and images inside code stay literal", () => {
+	const { ctx, warnings } = makeContext(targets, new Set());
+	const src = "`[[Unbekannt]]`\n\n```md\n[[Unbekannt]] ![[x.png]]\n```\n\n[[Unbekannt]]";
+	const out = resolveWikilinksInSource(src, ctx);
+	assert.match(out, /^`\[\[Unbekannt\]\]`/);
+	assert.match(out, /```md\n\[\[Unbekannt\]\] !\[\[x\.png\]\]\n```/);
+	assert.match(out, /\n\nUnbekannt$/);
+	assert.equal(warnings.length, 1);
+});
