@@ -8,3 +8,6 @@ import "./assetManager.test";
 import "./templateResolver.test";
 import "./siteBuilder.test";
 import "./sanitizer.test";
+import "./shareManager.test";
+import "./shareBuilder.test";
+import "./snippetBuilder.test";

@@ -7,3 +7,16 @@
 .webspace-publisher-report h3 {
 	margin-top: 0.75rem;
 }
+.webspace-publisher-share {
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
+	padding: 0.5rem 0.75rem;
+	margin: 0.5rem 0;
+}
+.webspace-publisher-expired {
+	color: var(--text-error);
+}
+.webspace-publisher-url {
+	font-family: var(--font-monospace);
+	word-break: break-all;
+}

@@ -18,3 +18,11 @@ export class ValidationError extends PublishError {
 		this.name = "ValidationError";
 	}
 }
+
+/** Share metadata is unreadable or inconsistent; never overwritten silently. */
+export class ShareDataError extends PublishError {
+	constructor(message: string) {
+		super(message);
+		this.name = "ShareDataError";
+	}
+}

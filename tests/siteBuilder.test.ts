@@ -1,68 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildSite, PageRenderer, SourceIO, TargetIO } from "../src/export/siteBuilder";
+import { buildSite, PageRenderer } from "../src/export/siteBuilder";
 import { SiteInfo } from "../src/discovery/siteScanner";
-
-class MemIO implements SourceIO {
-	files = new Map<string, string | Uint8Array>();
-
-	async readText(p: string): Promise<string | null> {
-		const v = this.files.get(p);
-		return typeof v === "string" ? v : null;
-	}
-
-	async readBinary(p: string): Promise<Uint8Array | null> {
-		const v = this.files.get(p);
-		if (v instanceof Uint8Array) {
-			return v;
-		}
-		if (typeof v === "string") {
-			return new TextEncoder().encode(v);
-		}
-		return null;
-	}
-}
-
-/** Export target in memory; kept separate from the source "vault". */
-class MemTarget implements TargetIO {
-	files = new Map<string, string | Uint8Array>();
-
-	async writeText(p: string, c: string): Promise<void> {
-		this.files.set(p, c);
-	}
-
-	async writeBinary(p: string, c: Uint8Array): Promise<void> {
-		this.files.set(p, c);
-	}
-
-	async ensureDir(): Promise<void> {}
-
-	text(p: string): string {
-		const v = this.files.get(p);
-		assert.equal(typeof v, "string", `Datei fehlt im Export: ${p}`);
-		return v as string;
-	}
-}
-
-const yaml = (raw: string): Record<string, unknown> => {
-	const out: Record<string, unknown> = {};
-	for (const line of raw.split("\n")) {
-		const m = line.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
-		if (!m) {
-			continue;
-		}
-		let v: unknown = m[2].trim().replace(/^["']|["']$/g, "");
-		if (v === "true") {
-			v = true;
-		} else if (v === "false") {
-			v = false;
-		} else if (v !== "" && !Number.isNaN(Number(v))) {
-			v = Number(v);
-		}
-		out[m[1]] = v;
-	}
-	return out;
-};
+import { MemIO, MemTarget, minimalPng, yaml } from "./fixtures";
 
 const SITE = "einfuehrung";
 const BASE = `_WebPublish/sites/${SITE}`;
@@ -109,7 +49,7 @@ function setupVault(): MemIO {
 		"_WebPublish/_templates/default/style.css",
 		"body { margin: 0; }",
 	);
-	io.files.set("bibliothek/bild.png", new Uint8Array([137, 80, 78, 71, 1, 2, 3]));
+	io.files.set("bibliothek/bild.png", minimalPng());
 	return io;
 }
 
@@ -427,4 +367,47 @@ test("site build: description fallback comes from the body, not the front matter
 	const page = out.text("einfuehrung/reihe-a/02-weiter.html");
 	assert.match(page, /content="Erster Satz des Artikels\./);
 	assert.doesNotMatch(page, /title:/);
+});
+
+test("site build: snippet_only notes are not published as pages and are reported", async () => {
+	const io = setupVault();
+	const out = new MemTarget();
+	io.files.set(
+		`${BASE}/reihe-a/03-nur-snippet.md`,
+		'---\ntitle: "Nur Snippet"\norder: 3\nsnippet_only: true\n---\n\nText\n',
+	);
+	const report = await buildSite(
+		{
+			site: series(),
+			markdownFiles: [...io.files.keys()].filter((p) => p.endsWith(".md")),
+			allFiles: [...io.files.keys()],
+		},
+		io,
+		out,
+		renderer,
+		options(),
+	);
+	assert.ok(!out.files.has("einfuehrung/reihe-a/03-nur-snippet.html"));
+	assert.deepEqual(report.excludedSnippetOnly, [`${BASE}/reihe-a/03-nur-snippet.md`]);
+	assert.doesNotMatch(out.text("einfuehrung/reihe-a/index.html"), /Nur Snippet/);
+	assert.doesNotMatch(out.text("einfuehrung/sitemap.xml"), /nur-snippet/);
+});
+
+test("site build: image without removable metadata is not exported", async () => {
+	const io = setupVault();
+	const out = new MemTarget();
+	io.files.set("bibliothek/bild.png", new Uint8Array([1, 2, 3, 4]));
+	const report = await buildSite(
+		{
+			site: series(),
+			markdownFiles: [...io.files.keys()].filter((p) => p.endsWith(".md")),
+			allFiles: [...io.files.keys()],
+		},
+		io,
+		out,
+		renderer,
+		options(),
+	);
+	assert.ok(!report.written.some((p) => /assets\/bild\./.test(p)));
+	assert.ok(report.warnings.some((w) => /NICHT exportiert/.test(w.message)));
 });

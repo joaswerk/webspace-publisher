@@ -46,11 +46,6 @@ export class ObsidianPageRenderer implements PageRenderer {
 					`Eingebettete Inhalte in "${sourcePath}" waren nach ${RENDER_TIMEOUT_MS / 1000} s noch nicht vollständig geladen - Export an dieser Stelle möglicherweise unvollständig.`,
 				);
 			}
-			if (el.querySelector("code.language-mermaid")) {
-				warn?.(
-					`Mermaid-Diagramm in "${sourcePath}" wurde nicht als Grafik gerendert und erscheint als Code-Block.`,
-				);
-			}
 			return el.innerHTML;
 		} catch (e) {
 			new Notice(`Rendering fehlgeschlagen für "${sourcePath}": ${String(e)}`);

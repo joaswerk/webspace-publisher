@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { minimalPng, pngChunk } from "./fixtures";
 import {
 	buildAssetManifest,
 	createAssetLookup,
@@ -18,7 +19,7 @@ test("asset lookup resolves by basename or path, ambiguous lists both", () => {
 
 test("manifest uses content-hash names and dedupes identical content", async () => {
 	const lookup = createAssetLookup({ listAllFiles: () => ["a.png", "b.png"] });
-	const content = new Uint8Array([1, 2, 3, 4]);
+	const content = minimalPng();
 	const manifest = await buildAssetManifest(
 		["a.png", "b.png"],
 		lookup,
@@ -64,4 +65,59 @@ test("asset lookup tolerates path-like references", () => {
 	assert.deepEqual(lookup.resolve("attachments/pic.png"), ["Archiv/attachments/pic.png"]);
 	assert.deepEqual(lookup.resolve("../../attachments/pic.png"), ["Archiv/attachments/pic.png"]);
 	assert.deepEqual(lookup.resolve("irgendwo/pic2.png"), ["andere/pic2.png"]);
+});
+
+test("images whose metadata cannot be removed are excluded with a warning (unless allowed)", async () => {
+	const lookup = createAssetLookup({ listAllFiles: () => ["scan.tif"] });
+	const tif = new Uint8Array([0x49, 0x49, 0x2a, 0x00, 8, 0, 0, 0]);
+	const warnings: string[] = [];
+	const excluded = await buildAssetManifest(["scan.tif"], lookup, async () => tif, (_s, m) =>
+		warnings.push(m),
+	);
+	assert.equal(excluded.size, 0);
+	assert.match(warnings[0], /NICHT exportiert/);
+
+	const allowedWarnings: string[] = [];
+	const allowed = await buildAssetManifest(
+		["scan.tif"],
+		lookup,
+		async () => tif,
+		(_s, m) => allowedWarnings.push(m),
+		{ allowUnstrippableImages: true },
+	);
+	assert.equal(allowed.size, 1);
+	assert.match(allowedWarnings[0], /trotzdem/);
+});
+
+test("exported PNG assets carry no metadata and the hash covers the published bytes", async () => {
+	const withText = minimalPng([pngChunk("tEXt", [65, 0, 66])]);
+	const lookup = createAssetLookup({ listAllFiles: () => ["a.png", "b.png"] });
+	const manifest = await buildAssetManifest(
+		["a.png", "b.png"],
+		lookup,
+		async (p) => (p === "a.png" ? withText : minimalPng()),
+		() => {},
+	);
+	const a = manifest.get("a.png");
+	const b = manifest.get("b.png");
+	assert.ok(a && b);
+	assert.equal(a.hash, b.hash, "same published bytes -> same hash");
+	assert.doesNotMatch(Buffer.from(a.content).toString("latin1"), /tEXt/);
+});
+
+test("SVG assets are sanitized and the change is reported", async () => {
+	const svg =
+		'<svg xmlns="http://www.w3.org/2000/svg" onload="x()"><script>alert(1)</script><foreignObject><div>hi</div></foreignObject><rect width="1" height="1"/></svg>';
+	const lookup = createAssetLookup({ listAllFiles: () => ["logo.svg"] });
+	const warnings: string[] = [];
+	const manifest = await buildAssetManifest(
+		["logo.svg"],
+		lookup,
+		async () => new TextEncoder().encode(svg),
+		(_s, m) => warnings.push(m),
+	);
+	const out = new TextDecoder().decode(manifest.get("logo.svg")?.content);
+	assert.doesNotMatch(out, /script|foreignObject|onload/);
+	assert.match(out, /<rect/);
+	assert.match(warnings[0], /aktive Inhalte/);
 });

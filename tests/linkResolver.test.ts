@@ -137,3 +137,18 @@ test("wikilinks and images inside code stay literal", () => {
 	assert.match(out, /\n\nUnbekannt$/);
 	assert.equal(warnings.length, 1);
 });
+
+test("block references are plain text with a report entry", () => {
+	const { ctx, warnings } = makeContext(targets, new Set());
+	const out = resolveWikilinksInSource("Siehe [[Einstieg#^abc123]] und [[Weiter#^x|dort]].", ctx);
+	assert.equal(out, "Siehe Einstieg und dort.");
+	assert.equal(warnings.length, 2);
+	assert.match(warnings[0], /Blockreferenz/);
+});
+
+test("anchor link inside the same note stays on the page", () => {
+	const { ctx, warnings } = makeContext(targets, new Set());
+	const out = resolveWikilinksInSource("Zurück zu [[#Über den Start]] oder [[#Details|hier]].", ctx);
+	assert.equal(out, "Zurück zu [Über den Start](#ueber-den-start) oder [hier](#details).");
+	assert.equal(warnings.length, 0);
+});

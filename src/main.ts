@@ -9,7 +9,7 @@ import fsSync from "fs";
 
 const fs = fsSync.promises;
 import path from "path";
-import { WebspacePublisherSettings, DEFAULT_SETTINGS } from "./settings";
+import { WebspacePublisherSettings, defaultSettings, mergeSettings } from "./settings";
 import { WebspacePublisherSettingTab } from "./ui/settingsTab";
 import { scanSites, SiteInfo } from "./discovery/siteScanner";
 import {
@@ -23,6 +23,13 @@ import { ObsidianPageRenderer } from "./render/obsidianRenderer";
 import { PreviewModal } from "./ui/previewModal";
 import { PublishError, ValidationError } from "./errors";
 import { DEFAULT_STYLE_CSS, DEFAULT_TEMPLATE_HTML } from "./defaultTemplate";
+import { parseArticleFrontmatter, parseSiteConfig } from "./config/siteConfig";
+import { buildShare } from "./share/shareBuilder";
+import { ShareManager } from "./share/shareManager";
+import { AdapterShareStore } from "./share/shareStore";
+import { buildSnippet } from "./export/snippetBuilder";
+import { ShareResultModal, SharesOverviewModal } from "./ui/shareModal";
+import { slugify } from "./slug";
 
 const WEB_PUBLISH_ROOT = "_WebPublish";
 
@@ -31,7 +38,7 @@ interface ExportScope {
 	site?: SiteInfo;
 	seriesPath?: string;
 }export default class WebspacePublisherPlugin extends Plugin {
-	settings: WebspacePublisherSettings = DEFAULT_SETTINGS;
+	settings: WebspacePublisherSettings = defaultSettings();
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -59,16 +66,217 @@ interface ExportScope {
 			name: "Alle Sites lokal exportieren",
 			callback: () => void this.exportAllSites(),
 		});
+		this.addCommand({
+			id: "share-current-note",
+			name: "Aktuelle Notiz als Share exportieren (lokal)",
+			checkCallback: (checking) => this.hasActiveMarkdown(checking),
+		});
+		this.addCommand({
+			id: "show-shares",
+			name: "Freigaben anzeigen",
+			callback: () => void this.showShares(),
+		});
+		this.addCommand({
+			id: "copy-snippet",
+			name: "HTML-Snippet der aktuellen Notiz kopieren",
+			checkCallback: (checking) => this.hasActiveMarkdown(checking, true),
+		});
+
+		if (this.settings.shareExpiryCheckOnStart) {
+			this.app.workspace.onLayoutReady(() => void this.checkExpiredShares());
+		}
 	}
 
 	onunload(): void {}
 
+	private hasActiveMarkdown(checking: boolean, snippet = false): boolean {
+		const active = this.app.workspace.getActiveFile();
+		const ok = !!active && active.extension === "md";
+		if (ok && !checking) {
+			void (snippet ? this.copySnippet() : this.shareCurrentNote());
+		}
+		return ok;
+	}
+
+	private shareManager(): ShareManager {
+		const dir = `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/shares`;
+		return new ShareManager(new AdapterShareStore(this.app.vault.adapter, dir));
+	}
+
+	private async checkExpiredShares(): Promise<void> {
+		try {
+			const expired = await this.shareManager().expired();
+			if (expired.length > 0) {
+				new Notice(
+					`${expired.length} Freigabe(n) sind abgelaufen (expires_at). Details: Befehl "Freigaben anzeigen". Es wird nichts automatisch gelöscht.`,
+					10000,
+				);
+			}
+		} catch (e) {
+			console.error("[webspace-publisher] Ablaufprüfung:", e);
+		}
+	}
+
+	private async showShares(): Promise<void> {
+		try {
+			const { records, corrupt } = await this.shareManager().listAll();
+			new SharesOverviewModal(this.app, records, corrupt, new Date()).open();
+		} catch (e) {
+			this.reportError("Freigaben anzeigen", e);
+		}
+	}
+
+	private yamlParser(): (raw: string) => Record<string, unknown> {
+		return parseYaml as unknown as (raw: string) => Record<string, unknown>;
+	}
+
+	/** Site that contains the note (if any) - its _site.md has priority over plugin defaults. */
+	private async siteConfigFor(notePath: string) {
+		const site = this.scanQuiet().find((s) => notePath.startsWith(`${s.sitePath}/`));
+		if (!site) {
+			return null;
+		}
+		const raw = await new VaultIO(this.app.vault.adapter).readText(site.siteConfigPath);
+		return {
+			site,
+			config: parseSiteConfig(
+				raw ?? "",
+				site.sitePath,
+				this.yamlParser(),
+				this.settings.defaultLegalUrls,
+			),
+		};
+	}
+
+	private async shareCurrentNote(): Promise<void> {
+		const label = "Share-Export";
+		try {
+			const active = this.app.workspace.getActiveFile();
+			if (!active) {
+				return;
+			}
+			const notePath = normalizeVaultPath(active.path);
+			const source = new VaultIO(this.app.vault.adapter);
+			const noteRaw = (await source.readText(notePath)) ?? "";
+			const fm = parseArticleFrontmatter(noteRaw, this.yamlParser());
+			const { label: rootLabel, target } = this.resolveBuildRoot();
+			const manager = this.shareManager();
+			const { record, isNew } = await manager.prepare(notePath, {
+				publicBaseUrl: this.settings.shareTarget.publicBaseUrl,
+				profile: this.settings.shareTarget.profile,
+				expiresAt: fm.expiresAt,
+			});
+			const ctx = await this.siteConfigFor(notePath);
+			const legal = ctx
+				? { impressum: ctx.config.impressumUrl, datenschutz: ctx.config.datenschutzUrl }
+				: this.settings.defaultLegalUrls;
+			const { allFiles } = this.listFiles();
+			const report = await buildShare(
+				{
+					notePath,
+					noteRaw,
+					record,
+					allFiles,
+					language: ctx?.config.language ?? "de",
+					legalFooterEnabled: this.settings.legalFooterEnabled,
+					impressumUrl: legal.impressum,
+					datenschutzUrl: legal.datenschutz,
+				},
+				source,
+				target,
+				new ObsidianPageRenderer(this.app),
+				{
+					parseYaml: this.yamlParser(),
+					allowUnstrippableImages: this.settings.allowUnstrippableImages,
+				},
+			);
+			// Persist the token only after the export succeeded.
+			await manager.save(record);
+			new ShareResultModal(this.app, report, isNew, rootLabel, record.expiresAt).open();
+		} catch (e) {
+			this.reportError(label, e);
+		}
+	}
+
+	private async copySnippet(): Promise<void> {
+		const label = "Snippet";
+		try {
+			const active = this.app.workspace.getActiveFile();
+			if (!active) {
+				return;
+			}
+			const notePath = normalizeVaultPath(active.path);
+			const source = new VaultIO(this.app.vault.adapter);
+			const noteRaw = (await source.readText(notePath)) ?? "";
+			const ctx = await this.siteConfigFor(notePath);
+			const fixedBase = this.settings.snippetAssetBaseUrl.trim();
+			const assetBaseUrl = fixedBase || (ctx ? `${ctx.config.publicBaseUrl}assets/` : "");
+			const wrapper = await source.readText(
+				`${WEB_PUBLISH_ROOT}/_templates/snippet/snippet-wrapper.html`,
+			);
+			const { allFiles } = this.listFiles();
+			const result = await buildSnippet(
+				{
+					notePath,
+					noteRaw,
+					allFiles,
+					assetBaseUrl,
+					includeStyle: this.settings.snippetIncludeStyle,
+					wrapperTemplate: wrapper,
+				},
+				source,
+				new ObsidianPageRenderer(this.app),
+				{
+					parseYaml: this.yamlParser(),
+					allowUnstrippableImages: this.settings.allowUnstrippableImages,
+				},
+			);
+
+			// Assets are written next to the local export so they can be uploaded with it.
+			const { label: rootLabel, target } = this.resolveBuildRoot();
+			const assetDir = fixedBase || !ctx ? "snippets/assets" : `${ctx.site.id}/assets`;
+			const written: string[] = [];
+			if (result.assets.length > 0) {
+				await target.ensureDir(assetDir);
+			}
+			for (const a of result.assets) {
+				await target.writeBinary(`${assetDir}/${a.name}`, a.content);
+				written.push(`${assetDir}/${a.name}`);
+			}
+			const slug = slugify(notePath.split("/").pop()?.replace(/\.md$/i, "") ?? "snippet");
+			await target.ensureDir("snippets");
+			await target.writeText(`snippets/${slug || "snippet"}.html`, result.html);
+			written.push(`snippets/${slug || "snippet"}.html`);
+
+			let copied = true;
+			try {
+				await navigator.clipboard.writeText(result.html);
+			} catch (e) {
+				copied = false;
+				new Notice(
+					`Snippet konnte nicht in die Zwischenablage kopiert werden: ${String(e)}\nEs liegt als Datei unter "${rootLabel}/snippets/${slug || "snippet"}.html".`,
+					0,
+				);
+			}
+			const warn = result.warnings.length > 0 ? `\n${result.warnings.length} Warnung(en), siehe Konsole.` : "";
+			for (const w of result.warnings) {
+				console.warn(`[webspace-publisher] ${w.sourcePath}: ${w.message}`);
+			}
+			if (copied) {
+				new Notice(
+					`Snippet kopiert (${result.html.length} Zeichen). ${written.length} Datei(en) nach "${rootLabel}" geschrieben.` +
+						(result.assets.length > 0 ? ` Die Bilder müssen unter ${assetBaseUrl} erreichbar sein (Upload ab Phase 3).` : "") +
+						warn,
+					10000,
+				);
+			}
+		} catch (e) {
+			this.reportError(label, e);
+		}
+	}
+
 	async loadSettings(): Promise<void> {
-		this.settings = Object.assign(
-			{},
-			DEFAULT_SETTINGS,
-			(await this.loadData()) ?? {},
-		);
+		this.settings = mergeSettings(await this.loadData());
 	}
 
 	async saveSettings(): Promise<void> {
@@ -181,6 +389,7 @@ interface ExportScope {
 						{
 							parseYaml: parseYaml as unknown as (raw: string) => Record<string, unknown>,
 							legalDefaults: this.settings.defaultLegalUrls,
+							allowUnstrippableImages: this.settings.allowUnstrippableImages,
 						},
 					),
 				);
@@ -190,6 +399,7 @@ interface ExportScope {
 				written: reports.flatMap((r) => r.written),
 				warnings: reports.flatMap((r) => r.warnings),
 				excludedDrafts: reports.flatMap((r) => r.excludedDrafts),
+				excludedSnippetOnly: reports.flatMap((r) => r.excludedSnippetOnly),
 				assets: reports.flatMap((r) => r.assets),
 				series: reports.flatMap((r) => r.series),
 				templateHtmlOrigin: reports[0]?.templateHtmlOrigin ?? "-",

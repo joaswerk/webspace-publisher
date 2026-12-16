@@ -3,9 +3,10 @@
 Statischer HTML-Export ausdrücklich ausgewählter Vault-Inhalte nach dem Projektplan v5
 (`Projektplan_Obsidian_AllInkl_Publisher_v5.md`).
 
-## Stand: Phase 1 — Lokaler Export ohne Netzwerk
+## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.2.0, ohne Netzwerk)
 
-Implementiert und getestet:
+### Phase 1 (implementiert und getestet)
+
 
 - `_site.md`-Konfiguration mit Schema/Defaults, Legal-URL-Vorrang (Projekt → Plugin-Standard `https://joaswerk.de`)
 - Site-/Serien-Erkennung unter `_WebPublish/sites/<site-id>/` (Serie = Unterordner mit `index.md`); fehlendes `_site.md` ist ein klarer Fehler
@@ -25,13 +26,31 @@ Implementiert und getestet:
 - Renderer lädt/entlädt seine Komponente und wartet auf Embeds (Timeout 5 s mit Warnung); Tabellen scrollbar, Obsidian-UI-Reste (Kopieren-Button, Fold-Icons) entfernt; `robots: noindex` erzeugt keine Sitemap
 - Exportbericht als Modal (Warnungen, Entwürfe, geschriebene Dateien)
 
-Noch nicht implementiert (Phase 2–4): Share-Links, HTML-Snippets, SFTP/FTPS-Upload, Manifest-Sync, Serververwaltung.
+- Bild-Metadaten: EXIF/GPS wird für JPEG, PNG und WebP entfernt; Bilder, bei denen das nicht sicher geht (z. B. TIFF), werden **nicht exportiert** und gemeldet (abschaltbar in den Einstellungen)
+- Blockreferenzen `[[Notiz#^id]]` werden Text mit Warnung; nicht gerenderte Plugin-Blöcke (Dataview, Tasks, Mermaid, …) werden gemeldet
+
+### Phase 2 (implementiert, Tests grün, **noch nicht in echtem Obsidian erprobt**)
+
+- **Share einer einzelnen Notiz** (Befehl „Aktuelle Notiz als Share exportieren (lokal)“): `shares/s/<token>/index.html` mit eigenem `style.css`, eigenen `assets/` und `.htaccess` (`Options -Indexes`, `X-Robots-Tag: noindex, nofollow` in `<IfModule mod_headers.c>`); `noindex` im HTML, keine Navigation
+- Token: 20 Zeichen, kryptografisch zufällig (ohne verwechselbare Zeichen), pro Notiz stabil, nicht aus Titel oder Inhalt abgeleitet
+- Pro Share ein JSON im Plugin-Datenordner (`shares/<id>.json`, kein Sammelindex), atomar geschrieben; beschädigte Dateien werden nie überschrieben und erzeugen keinen neuen Token. Gespeichert wird erst nach erfolgreichem Export
+- `expires_at` (Frontmatter, optional) ist nur eine Marke: Übersicht und Startprüfung zeigen „abgelaufen“, gelöscht wird nie automatisch
+- Footer Impressum/Datenschutz standardmäßig an; Vorrang Notiz (`legal_footer: false`) → Site (`_site.md`, falls die Notiz in einer Site liegt) → Plugin-Standard; Abschaltung und fehlende URLs stehen im Bericht
+- Befehl „Freigaben anzeigen“ (URL, Token, Daten, Ablauf, beschädigte Einträge)
+- **HTML-Snippet** (Befehl „HTML-Snippet der aktuellen Notiz kopieren“): reines Fragment ohne `<!doctype>/<html>/<head>/<body>`, alle Klassen `aip-snippet-*`, absolute Asset-URLs; fehlt die öffentliche Asset-URL, gibt es vor dem Kopieren einen Fehler. Optionaler Wrapper `_WebPublish/_templates/snippet/snippet-wrapper.html` (mit `{{CONTENT}}`, optional `{{STYLE}}`, `{{TITLE}}`)
+- `snippet_only: true` in einer Notiz: kein Seitenexport, nur als Snippet nutzbar
+
+Bekannte Grenzen: Die Share-ID hängt am Notizpfad (Umbenennen = neuer Token); Wikilinks auf andere Notizen werden in Shares und Snippets zu Text; ob `.htaccess` auf dem Server wirkt, lässt sich erst beim Upload (Phase 3) prüfen; ein Share-Link ist bis dahin noch nicht erreichbar; Terminlisten/Event-Index fehlen.
+
+Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serververwaltung/Löschen.
 
 ## Entwicklung
 
 ```bash
 npm install
-npm run test     # Typecheck + Tests (node:test, 61 Tests)
+npm run test     # Typecheck + Tests (node:test, 107 Tests)
+npm run lint     # ESLint
+npm run check    # Lint + Tests + Produktions-Build
 npm run build    # installierbares Bundle in dist/ (main.js, manifest.json, styles.css)
 npm run dev      # esbuild watch
 ```
@@ -41,4 +60,4 @@ Installation in Obsidian: `dist/main.js`, `dist/manifest.json`, `dist/styles.css
 
 ## Struktur
 
-Siehe `src/` – Modulaufbau folgt Abschnitt 11 des Projektplans (config, discovery, render, assets, templates, export, security). Deploy-Module (`deploy/`, `share/`, `events/`) folgen in Phase 2–4.
+Siehe `src/` – Modulaufbau folgt Abschnitt 11 des Projektplans (config, discovery, render, assets, templates, export, security). `share/` und `export/snippetBuilder.ts` gehören zu Phase 2; Deploy-Module (`deploy/`, `events/`) folgen in Phase 3–4.

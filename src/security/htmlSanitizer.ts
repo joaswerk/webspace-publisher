@@ -23,3 +23,16 @@ export function sanitizeHtml(html: string): string {
 	);
 	return out;
 }
+
+/**
+ * Sanitize an SVG document that is published as a file (plan section 5.8:
+ * dangerous SVG content is removed). Scripts, foreignObject, event handlers,
+ * javascript:/data:text/html URLs and CSS @import are dropped.
+ */
+export function sanitizeSvg(svg: string): string {
+	let out = sanitizeHtml(svg);
+	out = out.replace(/<foreignObject\b[\s\S]*?<\/foreignObject\s*>/gi, "");
+	out = out.replace(/<foreignObject\b[^>]*\/>/gi, "");
+	out = out.replace(/@import\s+[^;]+;?/gi, "");
+	return out;
+}

@@ -42,6 +42,14 @@ export class PreviewModal extends Modal {
 			}
 		}
 
+		if (this.report.excludedSnippetOnly.length > 0) {
+			contentEl.createEl("h3", { text: "Nur für Snippets (snippet_only: true), nicht als Seite exportiert" });
+			const ul = contentEl.createEl("ul");
+			for (const d of this.report.excludedSnippetOnly) {
+				ul.createEl("li", { text: d });
+			}
+		}
+
 		contentEl.createEl("h3", { text: "Geschriebene Dateien" });
 		const ul = contentEl.createEl("ul");
 		for (const f of this.report.written) {

@@ -1,6 +1,6 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import type WebspacePublisherPlugin from "../main";
-import { DEFAULT_SETTINGS } from "../settings";
+import { defaultSettings } from "../settings";
 
 export class WebspacePublisherSettingTab extends PluginSettingTab {
 	constructor(
@@ -88,10 +88,86 @@ export class WebspacePublisherSettingTab extends PluginSettingTab {
 					}),
 			);
 
+		containerEl.createEl("h3", { text: "Freigaben (Share)" });
+		const st = this.plugin.settings.shareTarget;
+		new Setting(containerEl)
+			.setName("Share-Ziel: öffentliche Basis-URL")
+			.setDesc("Zentrales Ziel aller Freigaben, z. B. https://share.example.com/. Links haben die Form <Basis>/s/<Token>/index.html.")
+			.addText((t) =>
+				t.setValue(st.publicBaseUrl).onChange(async (v) => {
+					st.publicBaseUrl = v.trim();
+					await this.plugin.saveSettings();
+				}),
+			);
+		new Setting(containerEl)
+			.setName("Share-Ziel: Profilname")
+			.setDesc("Nur Beschriftung; wird ab Phase 3 (Upload) für das Verbindungsprofil genutzt.")
+			.addText((t) =>
+				t.setValue(st.profile).onChange(async (v) => {
+					st.profile = v.trim();
+					await this.plugin.saveSettings();
+				}),
+			);
+		new Setting(containerEl)
+			.setName("Share-Ziel: Remote-Pfad")
+			.setDesc("Dokumentenwurzel auf dem Server (ab Phase 3).")
+			.addText((t) =>
+				t.setValue(st.remotePath).onChange(async (v) => {
+					st.remotePath = v.trim();
+					await this.plugin.saveSettings();
+				}),
+			);
+		new Setting(containerEl)
+			.setName("Ablaufprüfung beim Start")
+			.setDesc("Weist auf Freigaben mit abgelaufenem expires_at hin. Es wird nie automatisch gelöscht.")
+			.addToggle((t) =>
+				t.setValue(this.plugin.settings.shareExpiryCheckOnStart).onChange(async (v) => {
+					this.plugin.settings.shareExpiryCheckOnStart = v;
+					await this.plugin.saveSettings();
+				}),
+			);
+		new Setting(containerEl)
+			.setName("Impressum-/Datenschutz-Footer bei Freigaben")
+			.setDesc("Standardmäßig an. Das Abschalten wird im Bericht jeder Freigabe angezeigt.")
+			.addToggle((t) =>
+				t.setValue(this.plugin.settings.legalFooterEnabled).onChange(async (v) => {
+					this.plugin.settings.legalFooterEnabled = v;
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		containerEl.createEl("h3", { text: "Snippets und Bilder" });
+		new Setting(containerEl)
+			.setName("Snippet-Asset-Basis-URL")
+			.setDesc("Absolute URL, unter der die Bilder eines Snippets liegen. Leer = public_base_url der Site der Notiz + assets/.")
+			.addText((t) =>
+				t.setValue(this.plugin.settings.snippetAssetBaseUrl).onChange(async (v) => {
+					this.plugin.settings.snippetAssetBaseUrl = v.trim();
+					await this.plugin.saveSettings();
+				}),
+			);
+		new Setting(containerEl)
+			.setName("Kompaktes Stylesheet im Snippet")
+			.addToggle((t) =>
+				t.setValue(this.plugin.settings.snippetIncludeStyle).onChange(async (v) => {
+					this.plugin.settings.snippetIncludeStyle = v;
+					await this.plugin.saveSettings();
+				}),
+			);
+		new Setting(containerEl)
+			.setName("Bilder mit nicht entfernbaren Metadaten trotzdem exportieren")
+			.setDesc("Aus: solche Bilder (z. B. TIFF) werden nicht exportiert und gemeldet. An: Export samt EXIF/GPS.")
+			.addToggle((t) =>
+				t.setValue(this.plugin.settings.allowUnstrippableImages).onChange(async (v) => {
+					this.plugin.settings.allowUnstrippableImages = v;
+					await this.plugin.saveSettings();
+				}),
+			);
+
 		const reset = new Setting(containerEl).setName("Standards zurücksetzen");
 		reset.addButton((btn) =>
 			btn.setButtonText("Zurücksetzen").onClick(async () => {
-				this.plugin.settings = { ...DEFAULT_SETTINGS };
+				this.plugin.settings = defaultSettings();
 				await this.plugin.saveSettings();
 				this.display();
 			}),
