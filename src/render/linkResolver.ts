@@ -120,6 +120,16 @@ function resolveWikilinksInText(source: string, ctx: LinkContext): string {
 				return resolveEmbed(noteRef, alias, ctx);
 			}
 
+			if (headingRef.startsWith("^")) {
+				ctx.warn(
+					`Blockreferenz "[[${targetRaw}]]" in "${ctx.sourcePath}" ist im Export nicht auflösbar - wird als einfacher Text ausgegeben.`,
+				);
+				return alias || noteRef || headingRef;
+			}
+			if (!noteRef && headingRef) {
+				// Anchor inside the same note: [[#Heading]]
+				return `[${escapeMarkdownLabel(alias || headingRef)}](#${encodeURIComponent(slugify(headingRef))})`;
+			}
 			const resolved = ctx.resolveNote(noteRef);
 			if (resolved === "ambiguous") {
 				ctx.warn(
@@ -194,7 +204,7 @@ export function linkUrlFor(
 }
 
 function escapeMarkdownLabel(label: string): string {
-	return label.replace(/([\[\]])/g, "\\$1");
+	return label.replace(/([[\]])/g, "\\$1");
 }
 
 export { escapeAttr };

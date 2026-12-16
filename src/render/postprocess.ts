@@ -151,3 +151,34 @@ export function replaceSeriesList(
 		true,
 	];
 }
+
+/**
+ * Code block languages that belong to Obsidian plugins. If they still appear
+ * as plain code blocks after rendering, the plugin did not render them; the
+ * export then shows the escaped source and the report names the language
+ * (plan section 5.1: nothing may disappear silently).
+ */
+const PLUGIN_BLOCK_LANGUAGES = new Set([
+	"mermaid",
+	"dataview",
+	"dataviewjs",
+	"query",
+	"tasks",
+	"base",
+	"chart",
+	"excalidraw",
+	"plantuml",
+	"tikz",
+	"dataview-inline",
+]);
+
+export function findUnrenderedPluginBlocks(html: string): string[] {
+	const found = new Set<string>();
+	for (const m of html.matchAll(/<code\b[^>]*\bclass="[^"]*\blanguage-([A-Za-z0-9_-]+)[^"]*"/g)) {
+		const lang = m[1].toLowerCase();
+		if (PLUGIN_BLOCK_LANGUAGES.has(lang)) {
+			found.add(lang);
+		}
+	}
+	return [...found];
+}

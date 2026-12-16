@@ -103,3 +103,13 @@ test("local app:// and file:// URLs are removed and reported", () => {
 	assert.equal(warnings.length, 2);
 	assert.doesNotMatch(warnings.join(" "), /Users/);
 });
+
+import { findUnrenderedPluginBlocks } from "../src/render/postprocess";
+
+test("unrendered plugin code blocks are detected, ordinary code is not", () => {
+	const html =
+		'<pre><code class="language-mermaid">graph TD</code></pre>' +
+		'<pre><code class="language-js">let x</code></pre>' +
+		'<pre class="language-dataview"><code class="language-dataview is-loaded">TABLE</code></pre>';
+	assert.deepEqual(findUnrenderedPluginBlocks(html).sort(), ["dataview", "mermaid"]);
+});

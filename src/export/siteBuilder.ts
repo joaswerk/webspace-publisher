@@ -18,23 +18,24 @@ import { CollisionError } from "../errors";
 import { assignSlugs, slugify } from "../slug";
 import {
 	BuildWarning,
-	LinkContext,
 	NoteTarget,
 	linkUrlFor,
 	resolveWikilinksInSource,
 } from "../render/linkResolver";
 import { replaceTemplatePlaceholders } from "../render/placeholder";
-import {
-	injectHeadingIds,
-	neutralizeLocalUrls,
-	replacePdfMarkers,
-	replaceSeriesList,
-	stripObsidianChrome,
-	wrapTables,
-} from "../render/postprocess";
-import { sanitizeHtml } from "../security/htmlSanitizer";
+import { replaceSeriesList } from "../render/postprocess";
 import { resolveTemplate, TemplateReader } from "../templates/templateResolver";
-import { escapeAttr, escapeHtml, readingMinutes } from "../util/html";
+import { escapeAttr, escapeHtml } from "../util/html";
+import {
+	buildLegalFooter,
+	buildMetaLine,
+	collectEmbeds,
+	createPageContext,
+	descriptionFrom,
+	encodePath,
+	finalizeRenderedHtml,
+	PageAssets,
+} from "./pagePipeline";
 
 /** Read-only access to the vault (notes, templates, assets, favicon). */
 export interface SourceIO extends TemplateReader {
@@ -63,6 +64,8 @@ export interface PageRenderer {
 export interface BuildOptions {
 	parseYaml: YamlParser;
 	legalDefaults: LegalDefaults;
+	/** Export images although EXIF/GPS cannot be removed (default: false). */
+	allowUnstrippableImages?: boolean;
 }
 
 export interface BuiltPage {
@@ -75,6 +78,8 @@ export interface BuildReport {
 	written: string[];
 	warnings: BuildWarning[];
 	excludedDrafts: string[];
+	/** Notes marked `snippet_only: true`; they are not published as site pages. */
+	excludedSnippetOnly: string[];
 	assets: Array<{ source: string; target: string }>;
 	series: Array<{ name: string; articles: Array<{ title: string; file: string }> }>;
 	templateHtmlOrigin: string;
@@ -146,6 +151,7 @@ export async function buildSite(
 		seriesPath: string;
 		notes: LoadedNote[];
 	}> = [];
+	const snippetOnly: string[] = [];
 
 	for (const series of site.series) {
 		const seriesSlug = seriesSlugs.get(series.seriesPath) as string;
@@ -165,6 +171,10 @@ export async function buildSite(
 			}
 			const fm = parseArticleFrontmatter(raw, options.parseYaml);
 			if (fm.draft) {
+				continue;
+			}
+			if (fm.snippetOnly) {
+				snippetOnly.push(file);
 				continue;
 			}
 			notes.push({
@@ -293,7 +303,7 @@ export async function buildSite(
 			if (raw === null) {
 				continue;
 			}
-			collectEmbeds(raw, path, resolveNote, lookup, embedRefs);
+			collectEmbeds(raw, resolveNote, lookup, embedRefs);
 		}
 	}
 
@@ -302,10 +312,8 @@ export async function buildSite(
 		lookup,
 		(path) => source.readBinary(path),
 		warn,
+		{ allowUnstrippableImages: options.allowUnstrippableImages },
 	);
-
-	const pdfMarkers = new Map<string, { target: string }>();
-	let pdfCounter = 0;
 
 	const written: string[] = [];
 	const writtenSet = new Set<string>();
@@ -337,9 +345,6 @@ export async function buildSite(
 				resolveNote,
 				lookup,
 				manifest,
-				pdfMarkers,
-				pdfCounterRef: { get: () => pdfCounter, set: (v: number) => (pdfCounter = v) },
-				source,
 				renderer,
 				warn,
 				templateSet,
@@ -368,9 +373,6 @@ export async function buildSite(
 			resolveNote,
 			lookup,
 			manifest,
-			pdfMarkers,
-			pdfCounterRef: { get: () => pdfCounter, set: (v: number) => (pdfCounter = v) },
-			source,
 			renderer,
 			warn,
 			templateSet,
@@ -438,6 +440,9 @@ export async function buildSite(
 		written,
 		warnings,
 		excludedDrafts: drafts,
+		excludedSnippetOnly: snippetOnly.filter((p) =>
+			selectedSeries.some((s) => p.startsWith(`${s.seriesPath}/`)),
+		),
 		assets,
 		series: selectedSeries.map((s) => ({
 			name: s.name,
@@ -469,46 +474,6 @@ function pushTarget(map: Map<string, NoteTarget[]>, key: string, t: NoteTarget):
 	map.set(key.toLowerCase(), list);
 }
 
-function encodePath(p: string): string {
-	return p.split("/").map((s) => encodeURIComponent(s)).join("/");
-}
-
-const WIKILINK_EMBED_RE = /!\[\[([^\][\n]+?)\]\]/g;
-const MD_IMAGE_RE = /!\[[^\]]*\]\(([^)\s]+)\)/g;
-
-function collectEmbeds(
-	raw: string,
-	sourcePath: string,
-	resolveNote: (t: string) => NoteTarget[] | "ambiguous",
-	lookup: AssetLookup,
-	out: Set<string>,
-): void {
-	for (const m of raw.matchAll(WIKILINK_EMBED_RE)) {
-		const target = m[1].split("|")[0].trim();
-		const notes = resolveNote(target);
-		if (notes === "ambiguous" || notes.length === 0) {
-			const assets = lookup.resolve(target);
-			for (const a of assets) {
-				out.add(a);
-			}
-			if (assets.length === 0) {
-				out.add(target);
-			}
-		}
-	}
-	for (const m of raw.matchAll(MD_IMAGE_RE)) {
-		const url = m[1].replace(/^<|>$/g, "");
-		if (/^(https?:|data:|#|mailto:)/i.test(url)) {
-			continue;
-		}
-		try {
-			out.add(decodeURIComponent(url));
-		} catch {
-			out.add(url);
-		}
-	}
-}
-
 interface RenderNoteArgs {
 	notePath: string;
 	frontmatter: ArticleFrontmatter;
@@ -521,9 +486,6 @@ interface RenderNoteArgs {
 	resolveNote: (t: string) => NoteTarget[] | "ambiguous";
 	lookup: AssetLookup;
 	manifest: Map<string, AssetRecord>;
-	pdfMarkers: Map<string, { target: string }>;
-	pdfCounterRef: { get(): number; set(v: number): void };
-	source: SourceIO;
 	renderer: PageRenderer;
 	warn: (sourcePath: string, message: string) => void;
 	templateSet: { templateHtml: string };
@@ -547,84 +509,37 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 		resolveNote,
 		lookup,
 		manifest,
-		pdfMarkers,
-		pdfCounterRef,
-		source,
 		renderer,
 		warn,
 	} = args;
 
-	const raw = (await source.readText(notePath)) as string;
 	const depth = relOut.split("/").length - 1;
 	const relPrefix = depth === 0 ? "" : Array(depth).fill("..").join("/");
 
-	const bySource = new Map<string, AssetRecord>();
-	for (const record of manifest.values()) {
-		bySource.set(record.sourcePath, record);
-	}
-
-	const pdfIds = new Map<string, string>();
-	const ctx: LinkContext = {
+	const assets: PageAssets = {
+		lookup,
+		manifest,
+		urlFor: (record) => assetUrlFor(record.targetName, relPrefix, "assets"),
+	};
+	const warnHere = (message: string) => warn(notePath, message);
+	const { ctx, pdfTargets } = createPageContext({
 		sourcePath: notePath,
 		pdfEmbed: frontmatter.pdfEmbed ?? config.pdfEmbed,
 		relPrefix,
 		resolveNote,
-		isExported: (path) => {
-			const t = resolveNote(path);
-			return t !== "ambiguous" && t.length === 1;
-		},
-		assetUrl: (target) => {
-			const assets = lookup.resolve(target);
-			if (assets.length !== 1) {
-				return null;
-			}
-			const record = bySource.get(assets[0]);
-			if (!record) {
-				return null;
-			}
-			return assetUrlFor(record.targetName, relPrefix, "assets");
-		},
-		warn: (message) => warn(notePath, message),
-		registerPdf: (target) => {
-			const id = `pdf${pdfCounterRef.get()}`;
-			pdfCounterRef.set(pdfCounterRef.get() + 1);
-			pdfIds.set(id, target);
-			pdfMarkers.set(id, { target });
-			return id;
-		},
-	};
+		assets,
+		warn: warnHere,
+	});
 
-	const body = frontmatter.body;
-	const preprocessed = resolveWikilinksInSource(body, ctx);
-	const rendered = await renderer.render(preprocessed, notePath, (m) => warn(notePath, m));
-
-	let html = sanitizeHtml(rendered);
-	html = neutralizeLocalUrls(html, (m) => warn(notePath, m));
-	html = stripObsidianChrome(html);
-	html = wrapTables(html);
-	html = injectHeadingIds(html, notePath);
-	html = replacePdfMarkers(
-		html,
-		(id) => {
-			const marker = pdfIds.get(id);
-			if (!marker) {
-				return null;
-			}
-			const assets = lookup.resolve(marker);
-			if (assets.length !== 1) {
-				return null;
-			}
-			const record = bySource.get(assets[0]);
-			if (!record) {
-				return null;
-			}
-			return {
-				url: assetUrlFor(record.targetName, relPrefix, "assets"),
-				title: marker.replace(/^.*\//, ""),
-			};
-		},
-		ctx.pdfEmbed,
-	);
+	const preprocessed = resolveWikilinksInSource(frontmatter.body, ctx);
+	const rendered = await renderer.render(preprocessed, notePath, warnHere);
+	let html = finalizeRenderedHtml(rendered, {
+		sourcePath: notePath,
+		warn: warnHere,
+		ctx,
+		pdfTargets,
+		assets,
+	});
 
 	const title = frontmatter.title || fallbackTitle;
 
@@ -651,10 +566,10 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 
 	const menu = buildMenu(config, args.loadedSeries, series, relPrefix);
 	const metaLine = config.includeMetaLine
-		? buildMetaLine(frontmatter, frontmatter.body)
+		? buildMetaLine(frontmatter.updated, frontmatter.body)
 		: "";
 	const prevNext = buildPrevNext(series, notePath, resolveNote, relPrefix, config);
-	const footer = buildFooter(config);
+	const footer = buildLegalFooter(config.impressumUrl, config.datenschutzUrl);
 
 	const canonical = `${config.publicBaseUrl}${encodePath(relOut)}`;
 	const stylesheetHref = relPrefix ? `${relPrefix}/style.css` : "style.css";
@@ -663,9 +578,7 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 			? `${relPrefix}/${encodePath(config.favicon)}`
 			: encodePath(config.favicon)
 		: "";
-	const description =
-		frontmatter.description ||
-		stripMarkdown(frontmatter.body.slice(0, 400)).trim().slice(0, 200);
+	const description = descriptionFrom(frontmatter.description, frontmatter.body);
 
 	return replaceTemplatePlaceholders(args.templateSet.templateHtml, {
 		TITLE: { escaped: title },
@@ -720,16 +633,6 @@ function buildMenu(
 	return `<nav class="aip-menu">${items.join("\n")}</nav>`;
 }
 
-function buildMetaLine(fm: ArticleFrontmatter, raw: string): string {
-	const parts: string[] = [];
-	const updated = fm.updated;
-	if (updated) {
-		parts.push(`Stand: ${escapeHtml(updated)}`);
-	}
-	parts.push(`ca. ${readingMinutes(raw)} Min. Lesezeit`);
-	return `<p class="aip-meta">${parts.join(" · ")}</p>`;
-}
-
 function buildPrevNext(
 	series: { notes: LoadedNote[]; name: string; slug: string },
 	notePath: string,
@@ -765,27 +668,6 @@ function buildPrevNext(
 		}
 	}
 	return `<nav class="aip-pager">${parts.join("\n")}</nav>`;
-}
-
-function buildFooter(config: SiteConfig): string {
-	const links: string[] = [];
-	if (config.impressumUrl) {
-		links.push(
-			`<a href="${escapeAttr(config.impressumUrl)}" target="_blank" rel="noopener">Impressum</a>`,
-		);
-	}
-	if (config.datenschutzUrl) {
-		links.push(
-			`<a href="${escapeAttr(config.datenschutzUrl)}" target="_blank" rel="noopener">Datenschutz</a>`,
-		);
-	}
-	return `<footer class="aip-footer"><p>${links.join(" · ")}</p></footer>`;
-}
-
-function stripMarkdown(s: string): string {
-	return s
-		.replace(/[#>*_`\[\]!-]/g, " ")
-		.replace(/\s+/g, " ");
 }
 
 export function seriesIndexFileName(seriesName: string): string {

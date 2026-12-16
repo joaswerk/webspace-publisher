@@ -1,0 +1,197 @@
+import { AssetLookup, AssetRecord } from "../assets/assetManager";
+import { LinkContext, NoteTarget } from "../render/linkResolver";
+import {
+	findUnrenderedPluginBlocks,
+	injectHeadingIds,
+	neutralizeLocalUrls,
+	replacePdfMarkers,
+	stripObsidianChrome,
+	wrapTables,
+} from "../render/postprocess";
+import { sanitizeHtml } from "../security/htmlSanitizer";
+import { escapeAttr, escapeHtml, readingMinutes } from "../util/html";
+
+/**
+ * Pieces shared by every page type (site pages, shares, snippets): link
+ * context, post-render clean-up pipeline and small HTML builders.
+ */
+
+export function encodePath(p: string): string {
+	return p
+		.split("/")
+		.map((s) => encodeURIComponent(s))
+		.join("/");
+}
+
+const WIKILINK_EMBED_RE = /!\[\[([^\][\n]+?)\]\]/g;
+const MD_IMAGE_RE = /!\[[^\]]*\]\(([^)\s]+)\)/g;
+
+/** Collects embedded assets (wikilink embeds that are not notes, markdown images) of one source. */
+export function collectEmbeds(
+	raw: string,
+	resolveNote: (t: string) => NoteTarget[] | "ambiguous",
+	lookup: AssetLookup,
+	out: Set<string>,
+): void {
+	for (const m of raw.matchAll(WIKILINK_EMBED_RE)) {
+		const target = m[1].split("|")[0].trim();
+		const notes = resolveNote(target);
+		if (notes === "ambiguous" || notes.length === 0) {
+			const assets = lookup.resolve(target);
+			for (const a of assets) {
+				out.add(a);
+			}
+			if (assets.length === 0) {
+				out.add(target);
+			}
+		}
+	}
+	for (const m of raw.matchAll(MD_IMAGE_RE)) {
+		const url = m[1].replace(/^<|>$/g, "");
+		if (/^(https?:|data:|#|mailto:)/i.test(url)) {
+			continue;
+		}
+		try {
+			out.add(decodeURIComponent(url));
+		} catch {
+			out.add(url);
+		}
+	}
+}
+
+/** Assets of one page: lookup, built manifest and how an asset URL is spelled on this page. */
+export interface PageAssets {
+	lookup: AssetLookup;
+	manifest: Map<string, AssetRecord>;
+	urlFor(record: AssetRecord): string;
+}
+
+export interface PageContextArgs {
+	sourcePath: string;
+	pdfEmbed: boolean;
+	relPrefix: string;
+	resolveNote: LinkContext["resolveNote"];
+	assets: PageAssets;
+	warn: (message: string) => void;
+}
+
+export function createPageContext(args: PageContextArgs): {
+	ctx: LinkContext;
+	pdfTargets: Map<string, string>;
+} {
+	const bySource = new Map<string, AssetRecord>();
+	for (const record of args.assets.manifest.values()) {
+		bySource.set(record.sourcePath, record);
+	}
+	const pdfTargets = new Map<string, string>();
+	const ctx: LinkContext = {
+		sourcePath: args.sourcePath,
+		pdfEmbed: args.pdfEmbed,
+		relPrefix: args.relPrefix,
+		resolveNote: args.resolveNote,
+		isExported: (path) => {
+			const t = args.resolveNote(path);
+			return t !== "ambiguous" && t.length === 1;
+		},
+		assetUrl: (target) => {
+			const found = args.assets.lookup.resolve(target);
+			if (found.length !== 1) {
+				return null;
+			}
+			const record = bySource.get(found[0]);
+			return record ? args.assets.urlFor(record) : null;
+		},
+		warn: args.warn,
+		registerPdf: (target) => {
+			const id = `pdf${pdfTargets.size}`;
+			pdfTargets.set(id, target);
+			return id;
+		},
+	};
+	return { ctx, pdfTargets };
+}
+
+/**
+ * Post-render pipeline for the rendered content fragment: sanitize, drop local
+ * URLs and Obsidian UI chrome, report unrendered plugin blocks, wrap tables,
+ * add heading ids, replace PDF tokens.
+ */
+export function finalizeRenderedHtml(
+	rendered: string,
+	args: {
+		sourcePath: string;
+		warn: (message: string) => void;
+		ctx: LinkContext;
+		pdfTargets: Map<string, string>;
+		assets: PageAssets;
+	},
+): string {
+	const { sourcePath, warn, ctx, pdfTargets, assets } = args;
+	let html = sanitizeHtml(rendered);
+	html = neutralizeLocalUrls(html, warn);
+	for (const lang of findUnrenderedPluginBlocks(html)) {
+		warn(
+			`Plugin-Codeblock "${lang}" in "${sourcePath}" wurde nicht gerendert und erscheint als Code-Block (kein statisches Rendering verfügbar).`,
+		);
+	}
+	html = stripObsidianChrome(html);
+	html = wrapTables(html);
+	html = injectHeadingIds(html, sourcePath);
+
+	const bySource = new Map<string, AssetRecord>();
+	for (const record of assets.manifest.values()) {
+		bySource.set(record.sourcePath, record);
+	}
+	return replacePdfMarkers(
+		html,
+		(id) => {
+			const marker = pdfTargets.get(id);
+			if (!marker) {
+				return null;
+			}
+			const found = assets.lookup.resolve(marker);
+			if (found.length !== 1) {
+				return null;
+			}
+			const record = bySource.get(found[0]);
+			if (!record) {
+				return null;
+			}
+			return { url: assets.urlFor(record), title: marker.replace(/^.*\//, "") };
+		},
+		ctx.pdfEmbed,
+	);
+}
+
+export function buildMetaLine(updated: string | undefined, body: string): string {
+	const parts: string[] = [];
+	if (updated) {
+		parts.push(`Stand: ${escapeHtml(updated)}`);
+	}
+	parts.push(`ca. ${readingMinutes(body)} Min. Lesezeit`);
+	return `<p class="aip-meta">${parts.join(" · ")}</p>`;
+}
+
+export function buildLegalFooter(impressumUrl: string, datenschutzUrl: string): string {
+	const links: string[] = [];
+	if (impressumUrl) {
+		links.push(
+			`<a href="${escapeAttr(impressumUrl)}" target="_blank" rel="noopener">Impressum</a>`,
+		);
+	}
+	if (datenschutzUrl) {
+		links.push(
+			`<a href="${escapeAttr(datenschutzUrl)}" target="_blank" rel="noopener">Datenschutz</a>`,
+		);
+	}
+	return `<footer class="aip-footer"><p>${links.join(" · ")}</p></footer>`;
+}
+
+export function stripMarkdown(s: string): string {
+	return s.replace(/[#>*_`[\]!-]/g, " ").replace(/\s+/g, " ");
+}
+
+/** Plain-text excerpt for the meta description. */
+export function descriptionFrom(frontmatterDescription: string, body: string): string {
+	return frontmatterDescription || stripMarkdown(body.slice(0, 400)).trim().slice(0, 200);
+}

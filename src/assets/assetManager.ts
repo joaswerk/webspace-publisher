@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import { ValidationError } from "../errors";
+import { sanitizeSvg } from "../security/htmlSanitizer";
 import { stripExif } from "./exif";
 
 export interface AssetRecord {
@@ -11,6 +12,11 @@ export interface AssetRecord {
 	hash: string;
 	/** Binary content after EXIF/GPS removal. */
 	content: Uint8Array;
+}
+
+export interface AssetManifestOptions {
+	/** Export images even if metadata cannot be removed (default: false = exclude and warn). */
+	allowUnstrippableImages?: boolean;
 }
 
 export interface VaultFileResolver {
@@ -75,6 +81,7 @@ export function buildAssetManifest(
 	lookup: AssetLookup,
 	readBinary: (path: string) => Promise<Uint8Array | null>,
 	warn: (sourcePath: string, message: string) => void,
+	options: AssetManifestOptions = {},
 ): Promise<Map<string, AssetRecord>> {
 	const jobs: Array<Promise<void>> = [];
 	const manifest = new Map<string, AssetRecord>();
@@ -103,11 +110,39 @@ export function buildAssetManifest(
 					warn(vaultPath, `Datei "${vaultPath}" konnte nicht gelesen werden.`);
 					return;
 				}
+				let finalContent = content;
+				if (/\.(jpe?g|png|gif|webp|bmp|tiff?)$/i.test(vaultPath)) {
+					const res = stripExif(content, vaultPath);
+					if (res.strippable) {
+						finalContent = res.bytes;
+					} else if (options.allowUnstrippableImages) {
+						warn(
+							vaultPath,
+							`Metadaten (EXIF/GPS) konnten aus "${vaultPath}" nicht entfernt werden; die Datei wird laut Einstellung trotzdem unverändert exportiert.`,
+						);
+					} else {
+						warn(
+							vaultPath,
+							`Metadaten (EXIF/GPS) konnten aus "${vaultPath}" nicht entfernt werden (Format nicht unterstützt oder Datei beschädigt) - Bild wird NICHT exportiert. Bitte in JPEG/PNG/WebP umwandeln oder in den Einstellungen den unveränderten Export erlauben.`,
+						);
+						return;
+					}
+				} else if (/\.svg$/i.test(vaultPath)) {
+					const original = new TextDecoder().decode(content);
+					const cleaned = sanitizeSvg(original);
+					if (cleaned !== original) {
+						warn(
+							vaultPath,
+							`SVG "${vaultPath}" enthielt aktive Inhalte (Skripte, Event-Handler o. Ä.), die entfernt wurden.`,
+						);
+						finalContent = new TextEncoder().encode(cleaned);
+					}
+				}
 				const base = sanitizeAssetName(stripExtension(vaultPath.split("/").pop() as string));
 				const ext = sanitizeExtension(vaultPath.split(".").pop() as string);
-				const hash = createHash("sha256").update(content).digest("hex");
+				const hash = createHash("sha256").update(finalContent).digest("hex");
 				const short = hash.slice(0, 8);
-				let targetName = ext ? `${base}.${short}.${ext}` : `${base}.${short}`;
+				const targetName = ext ? `${base}.${short}.${ext}` : `${base}.${short}`;
 				const owner = byTarget.get(targetName);
 				if (owner !== undefined && owner !== vaultPath) {
 					const existing = manifest.get(owner);
@@ -120,19 +155,6 @@ export function buildAssetManifest(
 					);
 				}
 				byTarget.set(targetName, vaultPath);
-				const isRasterImage = /\.(jpe?g|png|gif|webp|bmp|tiff?)$/i.test(vaultPath);
-				let finalContent = content;
-				if (isRasterImage) {
-					const res = stripExif(content, vaultPath);
-					if (!res.strippable) {
-						warn(
-							vaultPath,
-							`EXIF/GPS-Metadaten konnten aus "${vaultPath}" nicht entfernt werden - bitte vor dem Export prüfen oder entfernen.`,
-						);
-					} else if (res.stripped) {
-						finalContent = res.bytes;
-					}
-				}
 				manifest.set(vaultPath, {
 					sourcePath: vaultPath,
 					targetName,
@@ -159,6 +181,7 @@ export function assetUrlFor(
 export function sanitizeAssetName(base: string): string {
 	let s = base.normalize("NFC");
 	s = s.replace(/[\\/]/g, "-");
+	// eslint-disable-next-line no-control-regex -- control characters are exactly what is removed here
 	s = s.replace(/[\u0000-\u001f\u007f]/g, "");
 	s = s.replace(/\.{2,}/g, "-");
 	s = s.replace(/\s+/g, "-");

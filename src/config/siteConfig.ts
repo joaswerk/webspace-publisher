@@ -120,6 +120,10 @@ export interface ArticleFrontmatter {
 	updated: string | undefined;
 	pdfEmbed: boolean | undefined;
 	snippetOnly: boolean;
+	/** Optional marker/check date for shares (`expires_at`); never triggers deletion. */
+	expiresAt: string | undefined;
+	/** `legal_footer: false` switches the Impressum/Datenschutz footer off for this share only. */
+	legalFooter: boolean | undefined;
 	body: string;
 }
 
@@ -143,6 +147,13 @@ export function parseArticleFrontmatter(
 	} else if (typeof updatedRaw === "number") {
 		updated = String(updatedRaw);
 	}
+	let expiresAt: string | undefined;
+	const expiresRaw = data.expires_at;
+	if (expiresRaw instanceof Date) {
+		expiresAt = expiresRaw.toISOString().slice(0, 10);
+	} else if (typeof expiresRaw === "string" && expiresRaw.trim()) {
+		expiresAt = expiresRaw.trim();
+	}
 	const pdfEmbedRaw = data.pdf_embed;
 	return {
 		title,
@@ -154,6 +165,8 @@ export function parseArticleFrontmatter(
 		pdfEmbed:
 			typeof pdfEmbedRaw === "boolean" ? pdfEmbedRaw : undefined,
 		snippetOnly: bool(data.snippet_only, false),
+		expiresAt,
+		legalFooter: typeof data.legal_footer === "boolean" ? data.legal_footer : undefined,
 		body,
 	};
 }
