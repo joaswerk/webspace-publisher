@@ -127,7 +127,11 @@ export function finalizeRenderedHtml(
 	},
 ): string {
 	const { sourcePath, warn, ctx, pdfTargets, assets } = args;
-	let html = sanitizeHtml(rendered);
+	// Exported images carry their final URL in data-aip-src while Obsidian renders:
+	// Obsidian would replace a real src that matches an already exported file in the
+	// vault with a local app:// URL. Restoring it before sanitizing keeps the sanitizer
+	// in charge of the final attribute.
+	let html = sanitizeHtml(rendered.replace(/(\s)data-aip-src=/g, "$1src="));
 	html = neutralizeLocalUrls(html, warn);
 	for (const lang of findUnrenderedPluginBlocks(html)) {
 		warn(

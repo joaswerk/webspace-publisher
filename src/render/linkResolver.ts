@@ -38,6 +38,20 @@ const WIKILINK_RE = /(!?)\[\[([^\][\n]+?)\]\]/g;
 const MD_IMAGE_RE = /(!\[[^\]\n]*\])\(<?([^)\s>]+)>?\)/g;
 const IMAGE_SIZE_RE = /^\d+(x\d+)?$/;
 
+/**
+ * Exported images are emitted as raw HTML. Obsidian keeps raw `<img>` tags
+ * verbatim, whereas `![](relative/path)` pointing at a file that is not in the
+ * vault is rendered as "could not be found" (verified against Obsidian 1.15).
+ * The URL is carried in `data-aip-src` (restored to `src` after rendering) because
+ * Obsidian rewrites a plain `src` to a local app:// URL when an exported file with
+ * that path already exists in the vault (export target inside the vault).
+ */
+function imageHtml(assetUrl: string, alt: string, size: string): string {
+	const m = size.match(/^(\d+)(?:x(\d+))?$/);
+	const dims = m ? ` width="${m[1]}"${m[2] ? ` height="${m[2]}"` : ""}` : "";
+	return `<img data-aip-src="${escapeAttr(assetUrl)}" alt="${escapeAttr(alt)}"${dims}>`;
+}
+
 /** Text token for a pending PDF embed; survives Obsidian's renderer (HTML comments may not). */
 export function pdfToken(id: string): string {
 	return `@@AIP-PDF-${id}@@`;
@@ -68,7 +82,7 @@ export function mapOutsideCode(source: string, fn: (text: string) => string): st
  * - `![[Note]]` transclusions only resolve inside the publication scope;
  *   out-of-scope content is omitted entirely (no placeholder, no private path)
  *   and reported.
- * - `![[image]]` embeds become markdown images pointing at the hashed asset
+ * - `![[image]]` embeds become raw HTML `<img>` tags pointing at the hashed asset
  *   URL; `![[file.pdf]]` becomes a marker replaced after rendering.
  */
 export function resolveWikilinksInSource(
@@ -81,7 +95,7 @@ export function resolveWikilinksInSource(
 }
 
 /**
- * `![alt](path/to/pic.png)` -> same image pointing at the exported, hashed
+ * `![alt](path/to/pic.png)` -> `<img>` pointing at the exported, hashed
  * asset. External URLs and data URIs are left alone; unresolved paths are
  * left as written (the asset manifest already reports missing files).
  */
@@ -97,7 +111,16 @@ function rewriteMarkdownImages(text: string, ctx: LinkContext): string {
 			// keep raw
 		}
 		const asset = ctx.assetUrl(decoded);
-		return asset === null ? full : `${head}(${asset})`;
+		if (asset === null) {
+			return full;
+		}
+		// `![Alt|300](...)`: Obsidian's size syntax inside the label.
+		const label = head.slice(2, -1);
+		const bar = label.lastIndexOf("|");
+		const sizePart = bar >= 0 ? label.slice(bar + 1).trim() : "";
+		return IMAGE_SIZE_RE.test(sizePart)
+			? imageHtml(asset, label.slice(0, bar).trim(), sizePart)
+			: imageHtml(asset, label, "");
 	});
 }
 
@@ -168,8 +191,9 @@ function resolveEmbed(
 		}
 		const name = noteRef.replace(/^.*\//, "");
 		// `![[pic.png|300]]` / `![[pic.png|300x200]]`: the alias is a size, not alt text.
-		const alt = IMAGE_SIZE_RE.test(alias) ? `${name}|${alias}` : alias || name;
-		return `![${alt}](${asset})`;
+		return IMAGE_SIZE_RE.test(alias)
+			? imageHtml(asset, name, alias)
+			: imageHtml(asset, alias || name, "");
 	}
 	const resolved = ctx.resolveNote(noteRef);
 	if (resolved === "ambiguous") {

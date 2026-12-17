@@ -11,6 +11,27 @@ import { PageRenderer } from "../export/siteBuilder";
 
 const RENDER_TIMEOUT_MS = 5000;
 const POLL_MS = 50;
+/** Upper bound for one render call: a hang must become an error message, never a silent stall. */
+const HARD_TIMEOUT_MS = 30000;
+
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		const timer = setTimeout(
+			() => reject(new Error(`${what} dauerte länger als ${ms / 1000} s und wurde abgebrochen.`)),
+			ms,
+		);
+		p.then(
+			(v) => {
+				clearTimeout(timer);
+				resolve(v);
+			},
+			(e) => {
+				clearTimeout(timer);
+				reject(e);
+			},
+		);
+	});
+}
 
 /**
  * Renders markdown with Obsidian's own renderer (plan section 5.1): the
@@ -38,8 +59,16 @@ export class ObsidianPageRenderer implements PageRenderer {
 		el.style.width = "800px";
 		activeDocument.body.appendChild(el);
 		try {
-			await MarkdownRenderer.render(this.app, markdown, el, sourcePath, component);
-			await finishRenderMath();
+			await withTimeout(
+				MarkdownRenderer.render(this.app, markdown, el, sourcePath, component),
+				HARD_TIMEOUT_MS,
+				`Rendern von "${sourcePath}"`,
+			);
+			// MathJax is loaded lazily by Obsidian; without any formula on the page
+			// finishRenderMath() throws "MathJax is not defined" and aborts the export.
+			if (el.querySelector(".math, mjx-container")) {
+				await withTimeout(finishRenderMath(), RENDER_TIMEOUT_MS, "Formel-Rendering");
+			}
 			const settled = await waitForEmbeds(el);
 			if (!settled) {
 				warn?.(

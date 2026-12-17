@@ -112,15 +112,27 @@ test("markdown images are rewritten to the exported asset URL", () => {
 		"Text ![Alt|300](attachments/Mein%20Bild.png) und ![ext](https://example.com/a.png)",
 		ctx,
 	);
-	assert.match(out, /!\[Alt\|300\]\(\.\.\/assets\/Mein-Bild\.abcd1234\.png\)/);
+	assert.ok(
+		out.includes('<img data-aip-src="../assets/Mein-Bild.abcd1234.png" alt="Alt" width="300">'),
+		out,
+	);
 	assert.match(out, /!\[ext\]\(https:\/\/example\.com\/a\.png\)/);
+});
+
+test("image embeds are emitted as raw HTML img (Obsidian keeps those verbatim)", () => {
+	const { ctx } = withAssets({ "bild.png": "assets/bild.1234abcd.png" });
+	assert.equal(
+		resolveWikilinksInSource('![[bild.png|10x20]] ![a"b](bild.png)', ctx),
+		'<img data-aip-src="assets/bild.1234abcd.png" alt="bild.png" width="10" height="20"> <img data-aip-src="assets/bild.1234abcd.png" alt="a&quot;b">',
+	);
 });
 
 test("image embed with size alias keeps the size, not alt text", () => {
 	const { ctx } = withAssets({ "bild.png": "../assets/bild.1234abcd.png" });
 	const out = resolveWikilinksInSource("![[bild.png|300]] ![[bild.png|Ein Foto]]", ctx);
-	assert.match(out, /!\[bild\.png\|300\]\(\.\.\/assets\/bild\.1234abcd\.png\)/);
-	assert.match(out, /!\[Ein Foto\]\(/);
+	assert.ok(out.includes('<img data-aip-src="../assets/bild.1234abcd.png" alt="bild.png" width="300">'), out);
+	assert.ok(out.includes('alt="Ein Foto"'), out);
+	assert.ok(!out.includes("![["), out);
 });
 
 test("PDF embed becomes a text token", () => {

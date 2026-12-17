@@ -3,7 +3,7 @@
 Statischer HTML-Export ausdrücklich ausgewählter Vault-Inhalte nach dem Projektplan v5
 (`Projektplan_Obsidian_AllInkl_Publisher_v5.md`).
 
-## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.2.1, ohne Netzwerk)
+## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.2.2, ohne Netzwerk)
 
 ### Phase 1 (implementiert und getestet)
 
