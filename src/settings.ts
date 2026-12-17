@@ -1,4 +1,5 @@
 import { DEFAULT_LEGAL_URLS } from "./config/siteConfig";
+import type { ShareNaming } from "./share/shareManager";
 
 export interface ShareTargetSettings {
 	/** Connection profile label (used from phase 3 on; informational in phase 2). */
@@ -19,6 +20,8 @@ export interface WebspacePublisherSettings {
 	allowUnstrippableImages: boolean;
 	/** Central share target (plan section 4, option A). */
 	shareTarget: ShareTargetSettings;
+	/** Folder naming of new shares: random token (private) or note file name (guessable). */
+	shareNaming: ShareNaming;
 	/** Check for expired shares when Obsidian starts. */
 	shareExpiryCheckOnStart: boolean;
 	/** Impressum/Datenschutz footer on shares; on by default, only switched off deliberately. */
@@ -40,6 +43,7 @@ export const DEFAULT_SETTINGS: WebspacePublisherSettings = {
 	},
 	allowUnstrippableImages: false,
 	shareTarget: { profile: "", remotePath: "", publicBaseUrl: "" },
+	shareNaming: "token",
 	shareExpiryCheckOnStart: true,
 	legalFooterEnabled: true,
 	snippetAssetBaseUrl: "",
@@ -67,5 +71,6 @@ export function mergeSettings(stored: unknown): WebspacePublisherSettings {
 		...s,
 		defaultLegalUrls: { ...base.defaultLegalUrls, ...(s.defaultLegalUrls ?? {}) },
 		shareTarget: { ...base.shareTarget, ...(s.shareTarget ?? {}) },
+		shareNaming: s.shareNaming === "filename" ? "filename" : "token",
 	};
 }

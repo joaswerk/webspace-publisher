@@ -1,4 +1,4 @@
-import { createHash } from "crypto";
+import { sha256Hex } from "../util/sha256";
 import { ValidationError } from "../errors";
 import { sanitizeSvg } from "../security/htmlSanitizer";
 import { stripExif } from "./exif";
@@ -140,7 +140,7 @@ export function buildAssetManifest(
 				}
 				const base = sanitizeAssetName(stripExtension(vaultPath.split("/").pop() as string));
 				const ext = sanitizeExtension(vaultPath.split(".").pop() as string);
-				const hash = createHash("sha256").update(finalContent).digest("hex");
+				const hash = sha256Hex(finalContent);
 				const short = hash.slice(0, 8);
 				const targetName = ext ? `${base}.${short}.${ext}` : `${base}.${short}`;
 				const owner = byTarget.get(targetName);

@@ -5,10 +5,22 @@ import {
 	parseYaml,
 	DataAdapter,
 } from "obsidian";
-import fsSync from "fs";
+import type * as FsModule from "fs";
+import type * as PathModule from "path";
 
-const fs = fsSync.promises;
-import path from "path";
+/**
+ * Node modules only exist in Obsidian on the desktop. They are loaded lazily and
+ * only for the optional custom export folder, so the plugin still loads on mobile.
+ */
+function nodeFs(): typeof FsModule {
+	// eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy on purpose, see above
+	return require("fs") as typeof FsModule;
+}
+function nodePath(): typeof PathModule {
+	// eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy on purpose, see above
+	return require("path") as typeof PathModule;
+}
+import { canUseNodeFs } from "./util/platform";
 import { WebspacePublisherSettings, defaultSettings, mergeSettings } from "./settings";
 import { WebspacePublisherSettingTab } from "./ui/settingsTab";
 import { scanSites, SiteInfo } from "./discovery/siteScanner";
@@ -99,6 +111,8 @@ interface ExportScope {
 
 	onunload(): void {}
 
+	private warnedMobileExportRoot = false;
+
 	private hasActiveMarkdown(checking: boolean, snippet = false): boolean {
 		const active = this.app.workspace.getActiveFile();
 		const ok = !!active && active.extension === "md";
@@ -171,10 +185,11 @@ interface ExportScope {
 			const fm = parseArticleFrontmatter(noteRaw, this.yamlParser());
 			const { label: rootLabel, target } = this.resolveBuildRoot();
 			const manager = this.shareManager();
-			const { record, isNew } = await manager.prepare(notePath, {
+			const { record, isNew, previous } = await manager.prepare(notePath, {
 				publicBaseUrl: this.settings.shareTarget.publicBaseUrl,
 				profile: this.settings.shareTarget.profile,
 				expiresAt: fm.expiresAt,
+				naming: this.settings.shareNaming,
 			});
 			const ctx = await this.siteConfigFor(notePath);
 			const legal = ctx
@@ -202,7 +217,7 @@ interface ExportScope {
 			);
 			// Persist the token only after the export succeeded.
 			await manager.save(record);
-			new ShareResultModal(this.app, report, isNew, rootLabel, record.expiresAt).open();
+			new ShareResultModal(this.app, report, isNew, rootLabel, record.expiresAt, record.naming ?? "token", previous?.url).open();
 		} catch (e) {
 			this.reportError(label, e);
 		}
@@ -300,7 +315,16 @@ interface ExportScope {
 	 */
 	private resolveBuildRoot(): { label: string; target: TargetIO } {
 		const { buildPathMode, vaultBuildPath, customBuildPath } = this.settings;
-		if (buildPathMode === "custom") {
+		if (buildPathMode === "custom" && !canUseNodeFs()) {
+			if (!this.warnedMobileExportRoot) {
+				this.warnedMobileExportRoot = true;
+				new Notice(
+					"Mobil ist kein freier Exportordner möglich - es wird in den Vault-Ordner exportiert.",
+					8000,
+				);
+			}
+		} else if (buildPathMode === "custom") {
+			const path = nodePath();
 			const custom = customBuildPath.trim();
 			if (!custom) {
 				throw new ValidationError(
@@ -604,6 +628,7 @@ class FsTargetIO implements TargetIO {
 	constructor(private readonly root: string) {}
 
 	private full(p: string): string {
+		const path = nodePath();
 		const full = path.resolve(this.root, p);
 		const rel = path.relative(this.root, full);
 		if (rel.startsWith("..") || path.isAbsolute(rel)) {
@@ -616,21 +641,24 @@ class FsTargetIO implements TargetIO {
 
 	async writeText(p: string, content: string): Promise<void> {
 		const full = this.full(p);
-		await fs.mkdir(path.dirname(full), { recursive: true });
+		const fs = nodeFs().promises;
+		await fs.mkdir(nodePath().dirname(full), { recursive: true });
 		await fs.writeFile(full, content, "utf8");
 	}
 
 	async writeBinary(p: string, content: Uint8Array): Promise<void> {
 		const full = this.full(p);
-		await fs.mkdir(path.dirname(full), { recursive: true });
+		const fs = nodeFs().promises;
+		await fs.mkdir(nodePath().dirname(full), { recursive: true });
 		await fs.writeFile(full, content);
 	}
 
 	async ensureDir(p: string): Promise<void> {
-		await fs.mkdir(this.full(p), { recursive: true });
+		await nodeFs().promises.mkdir(this.full(p), { recursive: true });
 	}
 
 	assertWritable(): void {
+		const fsSync = nodeFs();
 		let stat;
 		try {
 			stat = fsSync.statSync(this.root);

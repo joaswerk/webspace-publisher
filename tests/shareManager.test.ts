@@ -185,3 +185,83 @@ test("share URL layout is <base>/s/<token>/index.html", () => {
 	assert.equal(shareUrlFor("https://x.example/", "tok"), "https://x.example/s/tok/index.html");
 	assert.equal(shareUrlFor("https://x.example", "tok"), "https://x.example/s/tok/index.html");
 });
+
+test("filename naming: Ordnername aus dem Notiznamen, Record markiert als erratbar", async () => {
+	const { manager, store } = setup();
+	const { record, isNew } = await manager.prepare("Notizen/Über Uns.md", {
+		publicBaseUrl: BASE,
+		profile: "",
+		naming: "filename",
+	});
+	assert.equal(isNew, true);
+	assert.equal(record.token, "ueber-uns");
+	assert.equal(record.naming, "filename");
+	assert.equal(record.url, "https://share.example.com/s/ueber-uns/index.html");
+	await manager.save(record);
+	const raw = (await store.read(record.id)) as string;
+	assert.deepEqual(parseShareRecord(raw, record.id), record);
+});
+
+test("filename naming: gleicher Name zweier Notizen bricht ab, kein automatisches Suffix", async () => {
+	const { manager } = setup();
+	const a = await manager.prepare("A/Idee.md", { publicBaseUrl: BASE, profile: "", naming: "filename" });
+	await manager.save(a.record);
+	await assert.rejects(
+		manager.prepare("B/Idee.md", { publicBaseUrl: BASE, profile: "", naming: "filename" }),
+		(e: Error) => e instanceof ValidationError && /bereits von "A\/Idee\.md" belegt/.test(e.message),
+	);
+});
+
+test("filename naming: Name ohne verwertbare Zeichen wird abgelehnt", async () => {
+	const { manager } = setup();
+	await assert.rejects(
+		manager.prepare("Notizen/???.md", { publicBaseUrl: BASE, profile: "", naming: "filename" }),
+		ValidationError,
+	);
+});
+
+test("filename naming: stabil bei erneutem Export, Datei überlebt Reload", async () => {
+	const { manager } = setup();
+	const first = await manager.prepare("N/Tipp.md", { publicBaseUrl: BASE, profile: "", naming: "filename" });
+	await manager.save(first.record);
+	const again = await manager.prepare("N/Tipp.md", { publicBaseUrl: BASE, profile: "", naming: "filename" });
+	assert.equal(again.isNew, false);
+	assert.equal(again.record.token, "tipp");
+});
+
+test("Namensschema wechseln: neuer Link, alter Link wird gemeldet, Erstelldatum bleibt", async () => {
+	const { manager } = setup();
+	const tok = await manager.prepare("N/Tipp.md", { publicBaseUrl: BASE, profile: "" });
+	await manager.save(tok.record);
+	assert.equal(tok.record.naming, "token");
+	const sw = await manager.prepare("N/Tipp.md", { publicBaseUrl: BASE, profile: "", naming: "filename" });
+	assert.equal(sw.isNew, true);
+	assert.equal(sw.record.token, "tipp");
+	assert.equal(sw.previous?.token, tok.record.token);
+	assert.equal(sw.record.createdAt, tok.record.createdAt);
+	await manager.save(sw.record);
+	const back = await manager.prepare("N/Tipp.md", { publicBaseUrl: BASE, profile: "" });
+	assert.equal(back.isNew, true);
+	assert.equal(back.record.naming, "token");
+	assert.ok(back.record.token.length >= MIN_TOKEN_LENGTH);
+});
+
+test("alte Records ohne naming gelten als Token; ungültiges Schema ist beschädigt", () => {
+	const base = {
+		formatVersion: 1,
+		id: "0123456789abcdef",
+		notePath: "a.md",
+		token: "abcdefghjkmnpqrstuvw",
+		url: "https://x/s/abcdefghjkmnpqrstuvw/index.html",
+		createdAt: "2026-01-01T00:00:00Z",
+		updatedAt: "2026-01-01T00:00:00Z",
+		targetProfile: "",
+	};
+	assert.equal(parseShareRecord(JSON.stringify(base), base.id).naming, "token");
+	assert.throws(() => parseShareRecord(JSON.stringify({ ...base, naming: "x" }), base.id), ShareDataError);
+	assert.throws(
+		() => parseShareRecord(JSON.stringify({ ...base, naming: "filename", token: "../etc" }), base.id),
+		ShareDataError,
+	);
+	assert.throws(() => parseShareRecord(JSON.stringify({ ...base, token: "kurz" }), base.id), ShareDataError);
+});

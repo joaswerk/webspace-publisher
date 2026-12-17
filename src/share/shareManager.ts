@@ -1,5 +1,7 @@
-import { createHash, randomInt } from "crypto";
 import { ShareDataError, ValidationError } from "../errors";
+import { slugify } from "../slug";
+import { secureRandomInt } from "../util/random";
+import { sha256Hex } from "../util/sha256";
 import { ShareStore } from "./shareStore";
 
 /**
@@ -10,12 +12,22 @@ export const TOKEN_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 export const TOKEN_LENGTH = 20;
 export const MIN_TOKEN_LENGTH = 16;
 
+/**
+ * How the share folder is named:
+ * - "token": random, unguessable (default, the link is the secret)
+ * - "filename": derived from the note name - readable, but GUESSABLE
+ */
+export type ShareNaming = "token" | "filename";
+
 export interface ShareRecord {
 	formatVersion: 1;
 	/** Stable id derived from the note path (not secret, not the token). */
 	id: string;
 	notePath: string;
+	/** Folder name below s/: the random token, or the note-name slug in filename mode. */
 	token: string;
+	/** Absent in older records = "token". */
+	naming?: ShareNaming;
 	url: string;
 	createdAt: string;
 	updatedAt: string;
@@ -33,14 +45,22 @@ export interface CorruptShare {
 export type ExpiryStatus = "none" | "active" | "expired" | "invalid";
 
 export interface ShareManagerOptions {
-	/** Random integer in [0, max); defaults to Node's CSPRNG. */
+	/** Random integer in [0, max); defaults to the Web Crypto CSPRNG. */
 	randomInt?: (max: number) => number;
 	now?: () => Date;
 }
 
 export function shareIdFor(notePath: string): string {
-	return createHash("sha256").update(notePath, "utf8").digest("hex").slice(0, 16);
+	return sha256Hex(notePath).slice(0, 16);
 }
+
+/** Folder name for filename mode: slug of the note name (without extension). */
+export function filenameShareName(notePath: string): string {
+	const base = notePath.split("/").pop() ?? "";
+	return slugify(base.replace(/\.md$/i, ""));
+}
+
+const FILENAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 export function shareUrlFor(publicBaseUrl: string, token: string): string {
 	const base = publicBaseUrl.endsWith("/") ? publicBaseUrl : `${publicBaseUrl}/`;
@@ -88,8 +108,16 @@ export function parseShareRecord(raw: string, expectedId: string): ShareRecord {
 		throw new ShareDataError(`Unbekannte formatVersion "${String(d.formatVersion)}".`);
 	}
 	const token = str("token");
-	if (!/^[a-z0-9]{16,64}$/.test(token)) {
+	const namingRaw = d.naming;
+	if (namingRaw !== undefined && namingRaw !== "token" && namingRaw !== "filename") {
+		throw new ShareDataError(`Unbekanntes Namensschema "${String(namingRaw)}".`);
+	}
+	const naming: ShareNaming = namingRaw === "filename" ? "filename" : "token";
+	if (naming === "token" && !/^[a-z0-9]{16,64}$/.test(token)) {
 		throw new ShareDataError("Token hat ein ungültiges Format oder ist kürzer als 16 Zeichen.");
+	}
+	if (naming === "filename" && (token.length > 100 || !FILENAME_RE.test(token))) {
+		throw new ShareDataError("Der Dateiname des Shares hat ein ungültiges Format.");
 	}
 	const id = str("id");
 	if (id !== expectedId) {
@@ -104,6 +132,7 @@ export function parseShareRecord(raw: string, expectedId: string): ShareRecord {
 		id,
 		notePath: str("notePath"),
 		token,
+		naming,
 		url: str("url"),
 		createdAt: str("createdAt"),
 		updatedAt: str("updatedAt"),
@@ -120,7 +149,7 @@ export class ShareManager {
 		private readonly store: ShareStore,
 		options: ShareManagerOptions = {},
 	) {
-		this.rand = options.randomInt ?? ((max) => randomInt(0, max));
+		this.rand = options.randomInt ?? secureRandomInt;
 		this.now = options.now ?? (() => new Date());
 	}
 
@@ -159,8 +188,14 @@ export class ShareManager {
 	 */
 	async prepare(
 		notePath: string,
-		options: { publicBaseUrl: string; profile: string; expiresAt?: string },
-	): Promise<{ record: ShareRecord; isNew: boolean }> {
+		options: {
+			publicBaseUrl: string;
+			profile: string;
+			expiresAt?: string;
+			naming?: ShareNaming;
+		},
+	): Promise<{ record: ShareRecord; isNew: boolean; previous?: ShareRecord }> {
+		const naming: ShareNaming = options.naming ?? "token";
 		if (!options.publicBaseUrl.trim()) {
 			throw new ValidationError(
 				"Kein Share-Ziel konfiguriert: Bitte in den Plugin-Einstellungen die öffentliche Basis-URL des Share-Ziels eintragen.",
@@ -181,6 +216,12 @@ export class ShareManager {
 						"Bitte prüfen und die Datei bei Bedarf selbst entfernen oder reparieren - es wird kein neuer Token vergeben.",
 				);
 			}
+			if ((existing.naming ?? "token") !== naming) {
+				// The naming scheme was changed: the share gets a new folder and URL.
+				// The old exported folder stays on disk (export never deletes).
+				const fresh = await this.newRecord(id, notePath, nowIso, options, naming);
+				return { isNew: true, record: { ...fresh, createdAt: existing.createdAt }, previous: existing };
+			}
 			return {
 				isNew: false,
 				record: {
@@ -193,25 +234,50 @@ export class ShareManager {
 				},
 			};
 		}
+		return { isNew: true, record: await this.newRecord(id, notePath, nowIso, options, naming) };
+	}
+
+	private async newRecord(
+		id: string,
+		notePath: string,
+		nowIso: string,
+		options: { publicBaseUrl: string; profile: string; expiresAt?: string },
+		naming: ShareNaming,
+	): Promise<ShareRecord> {
 		const { records } = await this.listAll();
-		const used = new Set(records.map((r) => r.token));
-		let token = this.generateToken();
-		while (used.has(token)) {
+		const others = records.filter((r) => r.id !== id);
+		const used = new Set(others.map((r) => r.token));
+		let token: string;
+		if (naming === "filename") {
+			token = filenameShareName(notePath);
+			if (!token) {
+				throw new ValidationError(
+					`Aus dem Notiznamen "${notePath}" lässt sich kein Dateiname für den Share ableiten. Bitte die Notiz umbenennen oder das Namensschema "Token" verwenden.`,
+				);
+			}
+			const clash = others.find((r) => r.token === token);
+			if (clash) {
+				throw new ValidationError(
+					`Der Share-Name "${token}" ist bereits von "${clash.notePath}" belegt. Bitte eine der Notizen umbenennen oder das Namensschema "Token" verwenden. Es wird kein Suffix automatisch angehängt.`,
+				);
+			}
+		} else {
 			token = this.generateToken();
+			while (used.has(token)) {
+				token = this.generateToken();
+			}
 		}
 		return {
-			isNew: true,
-			record: {
-				formatVersion: 1,
-				id,
-				notePath,
-				token,
-				url: shareUrlFor(options.publicBaseUrl, token),
-				createdAt: nowIso,
-				updatedAt: nowIso,
-				expiresAt: options.expiresAt,
-				targetProfile: options.profile,
-			},
+			formatVersion: 1,
+			id,
+			notePath,
+			token,
+			naming,
+			url: shareUrlFor(options.publicBaseUrl, token),
+			createdAt: nowIso,
+			updatedAt: nowIso,
+			expiresAt: options.expiresAt,
+			targetProfile: options.profile,
 		};
 	}
 

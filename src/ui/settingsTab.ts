@@ -1,4 +1,5 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
+import { canUseNodeFs } from "../util/platform";
 import type WebspacePublisherPlugin from "../main";
 import { defaultSettings } from "../settings";
 
@@ -15,23 +16,29 @@ export class WebspacePublisherSettingTab extends PluginSettingTab {
 		containerEl.empty();
 		containerEl.createEl("h2", { text: "Webspace Publisher – Einstellungen" });
 
-		new Setting(containerEl)
-			.setName("Exportpfad-Modus")
-			.setDesc(
-				"Standard ist der Vault-Ordner _WebPublish/_build/. Alternativ ein absoluter lokaler Ordner; ist dieser nicht erreichbar oder beschreibbar, bricht der Export mit Fehler ab (kein Fallback in den Vault).",
-			)
-			.addDropdown((drop) =>
-				drop
-					.addOption("vault-default", "Vault-Standard (_WebPublish/_build/)")
-					.addOption("custom", "Benutzerdefinierter lokaler Ordner")
-					.setValue(this.plugin.settings.buildPathMode)
-					.onChange(async (value) => {
-						this.plugin.settings.buildPathMode =
-							value === "custom" ? "custom" : "vault-default";
-						await this.plugin.saveSettings();
-						this.display();
-					}),
-			);
+		if (canUseNodeFs()) {
+			new Setting(containerEl)
+				.setName("Exportpfad-Modus")
+				.setDesc(
+					"Standard ist der Vault-Ordner _WebPublish/_build/. Alternativ ein absoluter lokaler Ordner; ist dieser nicht erreichbar oder beschreibbar, bricht der Export mit Fehler ab (kein Fallback in den Vault).",
+				)
+				.addDropdown((drop) =>
+					drop
+						.addOption("vault-default", "Vault-Standard (_WebPublish/_build/)")
+						.addOption("custom", "Benutzerdefinierter lokaler Ordner")
+						.setValue(this.plugin.settings.buildPathMode)
+						.onChange(async (value) => {
+							this.plugin.settings.buildPathMode =
+								value === "custom" ? "custom" : "vault-default";
+							await this.plugin.saveSettings();
+							this.display();
+						}),
+				);
+		} else {
+			containerEl.createEl("p", {
+				text: "Mobil wird immer in den Vault-Ordner exportiert. Ein freier Exportordner und später der Upload sind nur am Desktop verfügbar.",
+			});
+		}
 
 		new Setting(containerEl)
 			.setName("Vault-Exportpfad")
@@ -45,7 +52,7 @@ export class WebspacePublisherSettingTab extends PluginSettingTab {
 					}),
 			);
 
-		if (this.plugin.settings.buildPathMode === "custom") {
+		if (canUseNodeFs() && this.plugin.settings.buildPathMode === "custom") {
 			new Setting(containerEl)
 				.setName("Benutzerdefinierter Exportordner")
 				.setDesc("Absoluter lokaler Ordner außerhalb des Vaults.")
@@ -116,6 +123,21 @@ export class WebspacePublisherSettingTab extends PluginSettingTab {
 					st.remotePath = v.trim();
 					await this.plugin.saveSettings();
 				}),
+			);
+		new Setting(containerEl)
+			.setName("Namensschema neuer Freigaben")
+			.setDesc(
+				"Token: zufälliger, nicht erratbarer Ordnername (Standard, der Link ist das Geheimnis). Dateiname: lesbarer Link aus dem Notiznamen, aber ERRATBAR - nicht für vertrauliche Inhalte. Eine Änderung gilt beim nächsten Export einer Notiz und erzeugt dafür einen neuen Link; der alte Ordner bleibt bestehen.",
+			)
+			.addDropdown((drop) =>
+				drop
+					.addOption("token", "Token (privat)")
+					.addOption("filename", "Dateiname (erratbar)")
+					.setValue(this.plugin.settings.shareNaming)
+					.onChange(async (v) => {
+						this.plugin.settings.shareNaming = v === "filename" ? "filename" : "token";
+						await this.plugin.saveSettings();
+					}),
 			);
 		new Setting(containerEl)
 			.setName("Ablaufprüfung beim Start")

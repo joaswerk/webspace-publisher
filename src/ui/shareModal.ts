@@ -1,6 +1,6 @@
 import { App, Modal, Notice } from "obsidian";
 import { ShareBuildReport } from "../share/shareBuilder";
-import { CorruptShare, expiryStatus, ShareRecord } from "../share/shareManager";
+import { CorruptShare, expiryStatus, ShareNaming, ShareRecord } from "../share/shareManager";
 
 async function copyText(text: string, what: string): Promise<void> {
 	try {
@@ -19,6 +19,8 @@ export class ShareResultModal extends Modal {
 		private readonly isNew: boolean,
 		private readonly exportRoot: string,
 		private readonly expiresAt: string | undefined,
+		private readonly naming: ShareNaming = "token",
+		private readonly previousUrl?: string,
 	) {
 		super(app);
 	}
@@ -34,6 +36,17 @@ export class ShareResultModal extends Modal {
 		contentEl.createEl("p", { text: this.report.url, cls: "webspace-publisher-url" });
 		if (this.expiresAt) {
 			contentEl.createEl("p", { text: `Ablauf-Marke (expires_at): ${this.expiresAt}. Es wird nichts automatisch gelöscht.` });
+		}
+		if (this.naming === "filename") {
+			contentEl.createEl("p", {
+				text: "Achtung: Dieser Link ist aus dem Notiznamen abgeleitet und damit erratbar. Nicht für vertrauliche Inhalte verwenden.",
+				cls: "webspace-publisher-expired",
+			});
+		}
+		if (this.previousUrl) {
+			contentEl.createEl("p", {
+				text: `Das Namensschema wurde geändert: Es gibt einen neuen Link. Der bisherige Link ${this.previousUrl} bleibt als Ordner bestehen (der Export löscht nie) und wird in Phase 4 mit Bestätigung entfernt.`,
+			});
 		}
 		const copy = contentEl.createEl("button", { text: "Link kopieren" });
 		copy.addEventListener("click", () => void copyText(this.report.url, "Link"));
@@ -87,7 +100,7 @@ export class SharesOverviewModal extends Modal {
 			box.createEl("strong", { text: r.notePath });
 			box.createEl("div", { text: r.url });
 			box.createEl("div", {
-				text: `Token: ${r.token} · erstellt ${r.createdAt.slice(0, 10)} · aktualisiert ${r.updatedAt.slice(0, 10)}`,
+				text: `${r.naming === "filename" ? "Name (erratbar)" : "Token"}: ${r.token} · erstellt ${r.createdAt.slice(0, 10)} · aktualisiert ${r.updatedAt.slice(0, 10)}`,
 			});
 			if (status === "expired") {
 				box.createEl("div", {

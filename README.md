@@ -3,7 +3,7 @@
 Statischer HTML-Export ausdrücklich ausgewählter Vault-Inhalte nach dem Projektplan v5
 (`Projektplan_Obsidian_AllInkl_Publisher_v5.md`).
 
-## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.2.2, ohne Netzwerk)
+## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.3.0, ohne Netzwerk)
 
 ### Phase 1 (implementiert und getestet)
 
@@ -40,6 +40,17 @@ Statischer HTML-Export ausdrücklich ausgewählter Vault-Inhalte nach dem Projek
 - **HTML-Snippet** (Befehl „HTML-Snippet der aktuellen Notiz kopieren“): reines Fragment ohne `<!doctype>/<html>/<head>/<body>`, alle Klassen `aip-snippet-*`, absolute Asset-URLs; fehlt die öffentliche Asset-URL, gibt es vor dem Kopieren einen Fehler. Optionaler Wrapper `_WebPublish/_templates/snippet/snippet-wrapper.html` (mit `{{CONTENT}}`, optional `{{STYLE}}`, `{{TITLE}}`)
 - `snippet_only: true` in einer Notiz: kein Seitenexport, nur als Snippet nutzbar
 
+### Namensschema der Freigaben (Desktop und Mobil)
+
+Einstellung „Namensschema neuer Freigaben“:
+- **Token** (Standard): zufälliger, nicht erratbarer Ordnername, der Link ist das Geheimnis
+- **Dateiname**: lesbarer Link aus dem Notiznamen (`/s/ueber-uns/index.html`), aber **erratbar**. Der Bericht warnt dabei jedes Mal. Gleiche Namen zweier Notizen brechen ab (kein automatisches Suffix)
+- Ein Wechsel gilt beim nächsten Export der Notiz und erzeugt einen neuen Link; der alte Ordner bleibt liegen (der Export löscht nie, Aufräumen folgt in Phase 4)
+
+### Mobilversion (iOS/Android, abgespeckt)
+
+Verfügbar: Serie/Site in den Vault exportieren (`_WebPublish/_build/`), Share, Freigaben anzeigen, HTML-Snippet kopieren, EXIF-Entfernung. Nicht verfügbar: freier Exportordner außerhalb des Vaults (Einstellung wird mobil ignoriert, es wird in den Vault exportiert) und später der Upload/die Serververwaltung. Technisch ohne Node-Module: SHA-256 in reinem JavaScript, Zufall über Web Crypto, `fs`/`path` nur lazy am Desktop. Geprüft im emulierten Mobilmodus von Obsidian 1.15.1; **auf einem echten Handy noch nicht getestet**.
+
 Bekannte Grenzen: Die Share-ID hängt am Notizpfad (Umbenennen = neuer Token); Wikilinks auf andere Notizen werden in Shares und Snippets zu Text; ob `.htaccess` auf dem Server wirkt, lässt sich erst beim Upload (Phase 3) prüfen; ein Share-Link ist bis dahin noch nicht erreichbar; Terminlisten/Event-Index fehlen.
 
 Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serververwaltung/Löschen.
@@ -48,7 +59,7 @@ Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serverv
 
 ```bash
 npm install
-npm run test     # Typecheck + Tests (node:test, 107 Tests)
+npm run test     # Typecheck + Tests (node:test, 119 Tests)
 npm run lint     # ESLint
 npm run check    # Lint + Tests + Produktions-Build
 npm run build    # installierbares Bundle in dist/ (main.js, manifest.json, styles.css)
@@ -56,7 +67,7 @@ npm run dev      # esbuild watch
 ```
 
 Installation in Obsidian: `dist/main.js`, `dist/manifest.json`, `dist/styles.css` nach
-`<Vault>/.obsidian/plugins/webspace-publisher/` kopieren. `manifest.json` setzt `isDesktopOnly: true`.
+`<Vault>/.obsidian/plugins/webspace-publisher/` kopieren. Das Plugin läuft auch mobil (`isDesktopOnly: false`), dort mit Einschränkungen (siehe unten).
 
 ## Struktur
 
