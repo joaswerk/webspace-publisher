@@ -52,14 +52,24 @@ interface ExportScope {
 		this.addCommand({
 			id: "export-current-series",
 			name: "Aktuelle Serie lokal exportieren",
-			checkCallback: (checking) => this.currentSeriesScope(checking) !== null,
-			callback: () => void this.exportCurrentSeries(),
+			checkCallback: (checking) => {
+				const available = this.currentSeriesScope(true) !== null;
+				if (available && !checking) {
+					void this.exportCurrentSeries();
+				}
+				return available;
+			},
 		});
 		this.addCommand({
 			id: "export-current-site",
 			name: "Aktuelle Site lokal exportieren",
-			checkCallback: (checking) => this.currentSiteScope(checking) !== null,
-			callback: () => void this.exportCurrentSite(),
+			checkCallback: (checking) => {
+				const available = this.currentSiteScope(true) !== null;
+				if (available && !checking) {
+					void this.exportCurrentSite();
+				}
+				return available;
+			},
 		});
 		this.addCommand({
 			id: "export-all-sites",
