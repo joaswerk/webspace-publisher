@@ -164,3 +164,50 @@ test("anchor link inside the same note stays on the page", () => {
 	assert.equal(out, "Zurück zu [Über den Start](#ueber-den-start) oder [hier](#details).");
 	assert.equal(warnings.length, 0);
 });
+
+test("Markdown-Bilder: spitze Klammern mit Leerzeichen und Titel werden exportiert", () => {
+	const { ctx } = withAssets({
+		"bilder/Mein Bild.png": "assets/Mein-Bild.1111aaaa.png",
+		"bilder/foto.png": "assets/foto.2222bbbb.png",
+	});
+	const out = resolveWikilinksInSource(
+		'![](<bilder/Mein Bild.png>) ![x](bilder/foto.png "Titel") ![y](bilder/foto.png \'T\')',
+		ctx,
+	);
+	assert.ok(out.includes('<img data-aip-src="assets/Mein-Bild.1111aaaa.png" alt="">'), out);
+	assert.equal((out.match(/foto\.2222bbbb\.png/g) ?? []).length, 2, out);
+	assert.ok(!out.includes("!["), out);
+});
+
+test("Audio, Video und Dateien: Einbettung und Link werden als passende Elemente ausgegeben", () => {
+	const { ctx } = withAssets({
+		"aufnahmen/ton.mp3": "assets/ton.aaaa1111.mp3",
+		"ton.mp3": "assets/ton.aaaa1111.mp3",
+		"film.mp4": "assets/film.bbbb2222.mp4",
+		"daten.xlsx": "assets/daten.cccc3333.xlsx",
+		"x.pdf": "assets/x.dddd4444.pdf",
+	});
+	const out = resolveWikilinksInSource(
+		"![[ton.mp3]]\n\n![[film.mp4|320]]\n\n![[daten.xlsx]]\n\n[[ton.mp3]] [Hör rein](aufnahmen/ton.mp3) [PDF](x.pdf) [Seite](https://example.com/seite.html)",
+		ctx,
+	);
+	assert.ok(out.includes('<audio controls preload="none" data-aip-src="assets/ton.aaaa1111.mp3"></audio>'), out);
+	assert.ok(out.includes('<video controls preload="metadata" data-aip-src="assets/film.bbbb2222.mp4" width="320"></video>'), out);
+	assert.ok(out.includes('<a data-aip-href="assets/daten.cccc3333.xlsx">daten.xlsx</a>'), out);
+	assert.ok(out.includes('<a data-aip-href="assets/ton.aaaa1111.mp3">ton.mp3</a>'), out);
+	assert.ok(out.includes('<a data-aip-href="assets/ton.aaaa1111.mp3">Hör rein</a>'), out);
+	assert.ok(out.includes('<a data-aip-href="assets/x.dddd4444.pdf">PDF</a>'), out);
+	assert.ok(out.includes("[Seite](https://example.com/seite.html)"), out);
+});
+
+test("externe URL wird nur umgeschrieben, wenn sie geladen wurde (nie auf gleichnamige lokale Datei)", () => {
+	const map: Record<string, string> = { "https://cdn.example.com/a.png": "assets/a.9999eeee.png" };
+	const { ctx } = withAssets({ "a.png": "assets/lokal.0000ffff.png" });
+	ctx.assetUrl = (t) => map[t] ?? (t === "a.png" ? "assets/lokal.0000ffff.png" : null);
+	const out = resolveWikilinksInSource(
+		"![](https://cdn.example.com/a.png) ![](https://other.example.com/a.png)",
+		ctx,
+	);
+	assert.ok(out.includes("assets/a.9999eeee.png"), out);
+	assert.ok(out.includes("![](https://other.example.com/a.png)"), out);
+});

@@ -1,11 +1,15 @@
 import {
 	Plugin,
+	Platform,
+	Menu,
 	TFile,
+	requestUrl,
 	Notice,
 	parseYaml,
 	DataAdapter,
 } from "obsidian";
 import type * as FsModule from "fs";
+import type * as OsModule from "os";
 import type * as PathModule from "path";
 
 /**
@@ -15,6 +19,10 @@ import type * as PathModule from "path";
 function nodeFs(): typeof FsModule {
 	// eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy on purpose, see above
 	return require("fs") as typeof FsModule;
+}
+function nodeOs(): typeof OsModule {
+	// eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy on purpose, see above
+	return require("os") as typeof OsModule;
 }
 function nodePath(): typeof PathModule {
 	// eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy on purpose, see above
@@ -42,6 +50,8 @@ import { AdapterShareStore } from "./share/shareStore";
 import { buildSnippet } from "./export/snippetBuilder";
 import { ShareResultModal, SharesOverviewModal } from "./ui/shareModal";
 import { slugify } from "./slug";
+import { ExternalFetcher } from "./assets/externalAssets";
+import { formatShareReport, formatSiteReport, REPORT_DIR, reportFileName } from "./report/reportWriter";
 
 const WEB_PUBLISH_ROOT = "_WebPublish";
 
@@ -104,6 +114,30 @@ interface ExportScope {
 			checkCallback: (checking) => this.hasActiveMarkdown(checking, true),
 		});
 
+		// Easier access than the command palette: ribbon icon, right-click menus, status bar.
+		this.addRibbonIcon("upload-cloud", "Webspace Publisher", (evt) => this.showPublisherMenu(evt));
+		if (Platform.isDesktopApp && !Platform.isMobile) {
+			const status = this.addStatusBarItem();
+			status.setText("Publisher");
+			status.addClass("mod-clickable");
+			status.setAttr("aria-label", "Webspace Publisher: Export, Share, Snippet");
+			status.addEventListener("click", (evt) => this.showPublisherMenu(evt));
+		}
+		this.registerEvent(
+			this.app.workspace.on("file-menu", (menu, file) => {
+				if (file instanceof TFile && file.extension === "md") {
+					this.addFileMenuItems(menu, file.path);
+				}
+			}),
+		);
+		this.registerEvent(
+			this.app.workspace.on("editor-menu", (menu, _editor, view) => {
+				if (view.file) {
+					this.addFileMenuItems(menu, view.file.path);
+				}
+			}),
+		);
+
 		if (this.settings.shareExpiryCheckOnStart) {
 			this.app.workspace.onLayoutReady(() => void this.checkExpiredShares());
 		}
@@ -112,6 +146,56 @@ interface ExportScope {
 	onunload(): void {}
 
 	private warnedMobileExportRoot = false;
+
+	/** Items for one note: series/site export (if it is part of a site), share and snippet. */
+	private addFileMenuItems(menu: Menu, path: string): void {
+		menu.addSeparator();
+		if (this.currentSeriesScope(true, path) !== null) {
+			menu.addItem((i) =>
+				i.setTitle("Publisher: Serie exportieren").setIcon("upload-cloud").onClick(() => void this.exportCurrentSeries(path)),
+			);
+			menu.addItem((i) =>
+				i.setTitle("Publisher: Site exportieren").setIcon("upload-cloud").onClick(() => void this.exportCurrentSite(path)),
+			);
+		}
+		menu.addItem((i) =>
+			i.setTitle("Publisher: Als Share exportieren").setIcon("share-2").onClick(() => void this.shareCurrentNote(path)),
+		);
+		menu.addItem((i) =>
+			i.setTitle("Publisher: HTML-Snippet kopieren").setIcon("code").onClick(() => void this.copySnippet(path)),
+		);
+	}
+
+	/** Menu of the ribbon icon and the status bar button. */
+	private showPublisherMenu(evt: MouseEvent): void {
+		const menu = new Menu();
+		const active = this.app.workspace.getActiveFile();
+		const activePath = active && active.extension === "md" ? active.path : null;
+		if (activePath) {
+			if (this.currentSeriesScope(true, activePath) !== null) {
+				menu.addItem((i) =>
+					i.setTitle("Aktuelle Serie exportieren").setIcon("upload-cloud").onClick(() => void this.exportCurrentSeries(activePath)),
+				);
+				menu.addItem((i) =>
+					i.setTitle("Aktuelle Site exportieren").setIcon("upload-cloud").onClick(() => void this.exportCurrentSite(activePath)),
+				);
+			}
+			menu.addItem((i) =>
+				i.setTitle("Aktuelle Notiz als Share exportieren").setIcon("share-2").onClick(() => void this.shareCurrentNote(activePath)),
+			);
+			menu.addItem((i) =>
+				i.setTitle("HTML-Snippet der Notiz kopieren").setIcon("code").onClick(() => void this.copySnippet(activePath)),
+			);
+			menu.addSeparator();
+		}
+		menu.addItem((i) => i.setTitle("Alle Sites exportieren").setIcon("layers").onClick(() => void this.exportAllSites()));
+		menu.addItem((i) => i.setTitle("Freigaben anzeigen").setIcon("list").onClick(() => void this.showShares()));
+		menu.addSeparator();
+		menu.addItem((i) =>
+			i.setTitle("Struktur/Beispielprojekt initialisieren").setIcon("folder-plus").onClick(() => void this.initExampleStructure()),
+		);
+		menu.showAtMouseEvent(evt);
+	}
 
 	private hasActiveMarkdown(checking: boolean, snippet = false): boolean {
 		const active = this.app.workspace.getActiveFile();
@@ -172,14 +256,13 @@ interface ExportScope {
 		};
 	}
 
-	private async shareCurrentNote(): Promise<void> {
+	private async shareCurrentNote(path?: string): Promise<void> {
 		const label = "Share-Export";
 		try {
-			const active = this.app.workspace.getActiveFile();
-			if (!active) {
+			const notePath = this.activeOr(path);
+			if (notePath === null) {
 				return;
 			}
-			const notePath = normalizeVaultPath(active.path);
 			const source = new VaultIO(this.app.vault.adapter);
 			const noteRaw = (await source.readText(notePath)) ?? "";
 			const fm = parseArticleFrontmatter(noteRaw, this.yamlParser());
@@ -217,20 +300,37 @@ interface ExportScope {
 			);
 			// Persist the token only after the export succeeded.
 			await manager.save(record);
-			new ShareResultModal(this.app, report, isNew, rootLabel, record.expiresAt, record.naming ?? "token", previous?.url).open();
+			const shareReportPath = await this.saveReport(
+				(d) =>
+					formatShareReport(report, rootLabel, `Share ${notePath}`, d, {
+						naming: record.naming ?? "token",
+						expiresAt: record.expiresAt,
+					}),
+				`share ${notePath.split("/").pop() ?? ""}`,
+			);
+			new ShareResultModal(
+				this.app,
+				report,
+				isNew,
+				rootLabel,
+				record.expiresAt,
+				record.naming ?? "token",
+				previous?.url,
+				shareReportPath,
+				this.openReport,
+			).open();
 		} catch (e) {
 			this.reportError(label, e);
 		}
 	}
 
-	private async copySnippet(): Promise<void> {
+	private async copySnippet(path?: string): Promise<void> {
 		const label = "Snippet";
 		try {
-			const active = this.app.workspace.getActiveFile();
-			if (!active) {
+			const notePath = this.activeOr(path);
+			if (notePath === null) {
 				return;
 			}
-			const notePath = normalizeVaultPath(active.path);
 			const source = new VaultIO(this.app.vault.adapter);
 			const noteRaw = (await source.readText(notePath)) ?? "";
 			const ctx = await this.siteConfigFor(notePath);
@@ -315,6 +415,13 @@ interface ExportScope {
 	 */
 	private resolveBuildRoot(): { label: string; target: TargetIO } {
 		const { buildPathMode, vaultBuildPath, customBuildPath } = this.settings;
+		if (buildPathMode === "downloads" && canUseNodeFs()) {
+			const absolute = nodePath().join(nodeOs().homedir(), "Downloads", "WebPublish");
+			const target = new FsTargetIO(absolute);
+			target.ensureRoot();
+			target.assertWritable();
+			return { label: absolute, target };
+		}
 		if (buildPathMode === "custom" && !canUseNodeFs()) {
 			if (!this.warnedMobileExportRoot) {
 				this.warnedMobileExportRoot = true;
@@ -362,12 +469,19 @@ interface ExportScope {
 		return { sites: scanSites({ listMarkdownFiles: () => files }).sites };
 	}
 
-	private currentSeriesScope(checking: boolean): ExportScope | null {
+	private activeOr(path?: string): string | null {
+		if (path) {
+			return normalizeVaultPath(path);
+		}
 		const active = this.app.workspace.getActiveFile();
-		if (!active) {
+		return active ? normalizeVaultPath(active.path) : null;
+	}
+
+	private currentSeriesScope(checking: boolean, path?: string): ExportScope | null {
+		const activePath = this.activeOr(path);
+		if (activePath === null) {
 			return null;
 		}
-		const activePath = normalizeVaultPath(active.path);
 		const sites = checking ? this.scanQuiet() : this.scan().sites;
 		for (const site of sites) {
 			for (const series of site.series) {
@@ -379,12 +493,11 @@ interface ExportScope {
 		return null;
 	}
 
-	private currentSiteScope(checking: boolean): ExportScope | null {
-		const active = this.app.workspace.getActiveFile();
-		if (!active) {
+	private currentSiteScope(checking: boolean, path?: string): ExportScope | null {
+		const activePath = this.activeOr(path);
+		if (activePath === null) {
 			return null;
 		}
-		const activePath = normalizeVaultPath(active.path);
 		const sites = checking ? this.scanQuiet() : this.scan().sites;
 		for (const site of sites) {
 			if (activePath.startsWith(`${site.sitePath}/`)) {
@@ -424,6 +537,7 @@ interface ExportScope {
 							parseYaml: parseYaml as unknown as (raw: string) => Record<string, unknown>,
 							legalDefaults: this.settings.defaultLegalUrls,
 							allowUnstrippableImages: this.settings.allowUnstrippableImages,
+							externalFetcher: this.externalFetcher(),
 						},
 					),
 				);
@@ -434,15 +548,64 @@ interface ExportScope {
 				warnings: reports.flatMap((r) => r.warnings),
 				excludedDrafts: reports.flatMap((r) => r.excludedDrafts),
 				excludedSnippetOnly: reports.flatMap((r) => r.excludedSnippetOnly),
+				externalAssets: reports.flatMap((r) => r.externalAssets),
 				assets: reports.flatMap((r) => r.assets),
 				series: reports.flatMap((r) => r.series),
 				templateHtmlOrigin: reports[0]?.templateHtmlOrigin ?? "-",
 				templateStyleOrigin: reports[0]?.templateStyleOrigin ?? "-",
 			};
-			new PreviewModal(this.app, combined, rootLabel).open();
+			const reportPath = await this.saveReport(
+				(d) => formatSiteReport(combined, rootLabel, label, d),
+				label,
+			);
+			new PreviewModal(this.app, combined, rootLabel, reportPath, this.openReport).open();
 		} catch (e) {
 			this.reportError(label, e);
 		}
+	}
+
+	/** Writes a markdown report into the vault (never into the export target). Null if disabled or failed. */
+	private async saveReport(markdown: (date: Date) => string, label: string): Promise<string | null> {
+		if (!this.settings.writeReports) {
+			return null;
+		}
+		try {
+			const date = new Date();
+			const io = new VaultIO(this.app.vault.adapter);
+			await io.ensureDir(REPORT_DIR);
+			const path = `${REPORT_DIR}/${reportFileName(date, label)}`;
+			await io.writeText(path, markdown(date));
+			return path;
+		} catch (e) {
+			console.error("[webspace-publisher] Bericht konnte nicht gespeichert werden:", e);
+			return null;
+		}
+	}
+
+	private openReport = (path: string): void => {
+		void this.app.workspace.openLinkText(path, "", true);
+	};
+
+	private externalFetcher(): ExternalFetcher {
+		return {
+			fetch: async (url) => {
+				const res = await Promise.race([
+					requestUrl({ url, method: "GET", throw: false }),
+					new Promise<never>((_, reject) =>
+						setTimeout(() => reject(new Error("Zeitüberschreitung nach 30 s")), 30000),
+					),
+				]);
+				if (res.status < 200 || res.status >= 300) {
+					throw new Error(`HTTP ${res.status}`);
+				}
+				const headers = res.headers ?? {};
+				const get = (k: string): string => {
+					const key = Object.keys(headers).find((h) => h.toLowerCase() === k);
+					return key ? headers[key] : "";
+				};
+				return { bytes: new Uint8Array(res.arrayBuffer), contentType: get("content-type") };
+			},
+		};
 	}
 
 	private listFiles(): { markdownFiles: string[]; allFiles: string[] } {
@@ -464,10 +627,10 @@ interface ExportScope {
 		console.error(`[webspace-publisher] ${action}:`, e);
 	}
 
-	private async exportCurrentSeries(): Promise<void> {
+	private async exportCurrentSeries(path?: string): Promise<void> {
 		let scope: ExportScope | null;
 		try {
-			scope = this.currentSeriesScope(false);
+			scope = this.currentSeriesScope(false, path);
 		} catch (e) {
 			this.reportError("Export der Serie", e);
 			return;
@@ -483,10 +646,10 @@ interface ExportScope {
 		);
 	}
 
-	private async exportCurrentSite(): Promise<void> {
+	private async exportCurrentSite(path?: string): Promise<void> {
 		let scope: ExportScope | null;
 		try {
-			scope = this.currentSiteScope(false);
+			scope = this.currentSiteScope(false, path);
 		} catch (e) {
 			this.reportError("Export der Site", e);
 			return;
@@ -657,6 +820,11 @@ class FsTargetIO implements TargetIO {
 		await nodeFs().promises.mkdir(this.full(p), { recursive: true });
 	}
 
+	/** Creates the export root (Downloads mode only; custom folders must already exist). */
+	ensureRoot(): void {
+		nodeFs().mkdirSync(this.root, { recursive: true });
+	}
+
 	assertWritable(): void {
 		const fsSync = nodeFs();
 		let stat;
@@ -696,6 +864,9 @@ impressum_url: "https://joaswerk.de"
 datenschutz_url: "https://joaswerk.de"
 robots: "index, follow"
 indexed: true
+# true = externe Bilder/Dateien (https://…) werden heruntergeladen und mit exportiert.
+# Nur für Material, an dem du die Rechte hast.
+export_external_assets: false
 ---
 `;
 

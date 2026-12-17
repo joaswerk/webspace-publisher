@@ -21,6 +21,8 @@ export class ShareResultModal extends Modal {
 		private readonly expiresAt: string | undefined,
 		private readonly naming: ShareNaming = "token",
 		private readonly previousUrl?: string,
+		private readonly reportPath: string | null = null,
+		private readonly openReport: (path: string) => void = () => undefined,
 	) {
 		super(app);
 	}
@@ -46,6 +48,15 @@ export class ShareResultModal extends Modal {
 		if (this.previousUrl) {
 			contentEl.createEl("p", {
 				text: `Das Namensschema wurde geändert: Es gibt einen neuen Link. Der bisherige Link ${this.previousUrl} bleibt als Ordner bestehen (der Export löscht nie) und wird in Phase 4 mit Bestätigung entfernt.`,
+			});
+		}
+		if (this.reportPath) {
+			const row = contentEl.createEl("p", { text: `Bericht gespeichert: ${this.reportPath} ` });
+			const rb = row.createEl("button", { text: "Bericht öffnen" });
+			const rp = this.reportPath;
+			rb.addEventListener("click", () => {
+				this.openReport(rp);
+				this.close();
 			});
 		}
 		const copy = contentEl.createEl("button", { text: "Link kopieren" });

@@ -12,3 +12,5 @@ import "./shareManager.test";
 import "./shareBuilder.test";
 import "./snippetBuilder.test";
 import "./portable.test";
+import "./externalAssets.test";
+import "./reportWriter.test";

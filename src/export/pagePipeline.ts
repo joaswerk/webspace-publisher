@@ -1,5 +1,6 @@
 import { AssetLookup, AssetRecord } from "../assets/assetManager";
-import { LinkContext, NoteTarget } from "../render/linkResolver";
+import { LinkContext, MD_IMAGE_RE, MD_LINK_RE, NoteTarget } from "../render/linkResolver";
+import { isExternalUrl, mediaKindOf } from "../assets/fileTypes";
 import {
 	findUnrenderedPluginBlocks,
 	injectHeadingIds,
@@ -23,39 +24,66 @@ export function encodePath(p: string): string {
 		.join("/");
 }
 
-const WIKILINK_EMBED_RE = /!\[\[([^\][\n]+?)\]\]/g;
-const MD_IMAGE_RE = /!\[[^\]]*\]\(([^)\s]+)\)/g;
+const WIKILINK_RE_ALL = /(!?)\[\[([^\][\n]+?)\]\]/g;
 
-/** Collects embedded assets (wikilink embeds that are not notes, markdown images) of one source. */
+/**
+ * Collects the assets a source needs: wikilink embeds that are not notes,
+ * markdown images, wikilinks/markdown links to exportable files (audio, video,
+ * documents). External http(s) URLs go to `externalOut` (when given) instead.
+ */
 export function collectEmbeds(
 	raw: string,
 	resolveNote: (t: string) => NoteTarget[] | "ambiguous",
 	lookup: AssetLookup,
 	out: Set<string>,
+	externalOut?: Set<string>,
 ): void {
-	for (const m of raw.matchAll(WIKILINK_EMBED_RE)) {
-		const target = m[1].split("|")[0].trim();
+	for (const m of raw.matchAll(WIKILINK_RE_ALL)) {
+		const isEmbed = m[1] === "!";
+		const target = m[2].split("|")[0].split("#")[0].trim();
+		if (!target) {
+			continue;
+		}
 		const notes = resolveNote(target);
-		if (notes === "ambiguous" || notes.length === 0) {
-			const assets = lookup.resolve(target);
-			for (const a of assets) {
-				out.add(a);
-			}
-			if (assets.length === 0) {
-				out.add(target);
-			}
+		if (notes === "ambiguous" || notes.length > 0) {
+			continue;
+		}
+		if (!isEmbed && mediaKindOf(target) === null) {
+			continue;
+		}
+		const assets = lookup.resolve(target);
+		for (const a of assets) {
+			out.add(a);
+		}
+		if (assets.length === 0 && isEmbed) {
+			out.add(target);
 		}
 	}
-	for (const m of raw.matchAll(MD_IMAGE_RE)) {
-		const url = m[1].replace(/^<|>$/g, "");
-		if (/^(https?:|data:|#|mailto:)/i.test(url)) {
-			continue;
+	const add = (urlRaw: string, imageOnly: boolean): void => {
+		const url = urlRaw.trim();
+		if (/^(data:|#|mailto:|javascript:)/i.test(url)) {
+			return;
+		}
+		if (isExternalUrl(url)) {
+			if (externalOut && (imageOnly || mediaKindOf(url) !== null)) {
+				externalOut.add(url);
+			}
+			return;
+		}
+		if (!imageOnly && mediaKindOf(url) === null) {
+			return;
 		}
 		try {
 			out.add(decodeURIComponent(url));
 		} catch {
 			out.add(url);
 		}
+	};
+	for (const m of raw.matchAll(MD_IMAGE_RE)) {
+		add(m[2] ?? m[3] ?? "", true);
+	}
+	for (const m of raw.matchAll(MD_LINK_RE)) {
+		add(m[3] ?? m[4] ?? "", false);
 	}
 }
 
@@ -131,7 +159,7 @@ export function finalizeRenderedHtml(
 	// Obsidian would replace a real src that matches an already exported file in the
 	// vault with a local app:// URL. Restoring it before sanitizing keeps the sanitizer
 	// in charge of the final attribute.
-	let html = sanitizeHtml(rendered.replace(/(\s)data-aip-src=/g, "$1src="));
+	let html = sanitizeHtml(rendered.replace(/(\s)data-aip-src=/g, "$1src=").replace(/(\s)data-aip-href=/g, "$1href="));
 	html = neutralizeLocalUrls(html, warn);
 	for (const lang of findUnrenderedPluginBlocks(html)) {
 		warn(

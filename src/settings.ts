@@ -11,7 +11,11 @@ export interface ShareTargetSettings {
 }
 
 export interface WebspacePublisherSettings {
-	buildPathMode: "vault-default" | "custom";
+	/** Settings schema version; 2 = Downloads folder is the desktop default. */
+	settingsVersion: number;
+	buildPathMode: "vault-default" | "downloads" | "custom";
+	/** Write a markdown report for every export to _WebPublish/_reports/. */
+	writeReports: boolean;
 	vaultBuildPath: string;
 	customBuildPath: string;
 	defaultTemplateDir: string;
@@ -33,7 +37,9 @@ export interface WebspacePublisherSettings {
 }
 
 export const DEFAULT_SETTINGS: WebspacePublisherSettings = {
-	buildPathMode: "vault-default",
+	settingsVersion: 2,
+	buildPathMode: "downloads",
+	writeReports: true,
 	vaultBuildPath: "_WebPublish/_build/",
 	customBuildPath: "",
 	defaultTemplateDir: "_WebPublish/_templates/default",
@@ -66,9 +72,14 @@ export function mergeSettings(stored: unknown): WebspacePublisherSettings {
 		return base;
 	}
 	const s = stored as Partial<WebspacePublisherSettings>;
+	// Before schema 2 the vault folder was the only default: move it to Downloads once.
+	const migratedMode =
+		(s.settingsVersion ?? 1) < 2 && s.buildPathMode === "vault-default" ? "downloads" : s.buildPathMode;
 	return {
 		...base,
 		...s,
+		settingsVersion: 2,
+		buildPathMode: migratedMode === "custom" || migratedMode === "vault-default" ? migratedMode : "downloads",
 		defaultLegalUrls: { ...base.defaultLegalUrls, ...(s.defaultLegalUrls ?? {}) },
 		shareTarget: { ...base.shareTarget, ...(s.shareTarget ?? {}) },
 		shareNaming: s.shareNaming === "filename" ? "filename" : "token",

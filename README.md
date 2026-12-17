@@ -3,7 +3,7 @@
 Statischer HTML-Export ausdrücklich ausgewählter Vault-Inhalte nach dem Projektplan v5
 (`Projektplan_Obsidian_AllInkl_Publisher_v5.md`).
 
-## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.3.0, ohne Netzwerk)
+## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.4.0)
 
 ### Phase 1 (implementiert und getestet)
 
@@ -55,11 +55,20 @@ Bekannte Grenzen: Die Share-ID hängt am Notizpfad (Umbenennen = neuer Token); W
 
 Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serververwaltung/Löschen.
 
+## Neu in 0.4.0
+
+- **Bilder:** `![](<Ordner/Mein Bild.png>)` und `![x](bild.png "Titel")` werden jetzt exportiert.
+- **Audio, Video, Dateien:** Einbettung (`![[ton.mp3]]`), Wikilink (`[[ton.mp3]]`) und Markdown-Link (`[Text](ton.mp3)`) exportieren die Datei als Asset (`<audio>`/`<video>`/Download-Link). Erlaubte Endungen: Audio mp3 m4a wav ogg oga opus flac aac; Video mp4 webm mov m4v ogv; pdf, txt, csv, zip, docx, xlsx, pptx, odt, ods, odp, rtf.
+- **Externe Bilder/Dateien (optional je Site):** `export_external_assets: true` in `_site.md` lädt https-Bilder und Links auf Dateien herunter und exportiert sie mit. Normale Seitenlinks bleiben. Grenzen: 25 MB je Datei, 150 MB gesamt, 100 Dateien; private Adressen und HTML-Antworten werden abgelehnt; bei Fehlern bleibt die Original-URL stehen (Warnung im Bericht). Nur für Material mit passenden Rechten.
+- **Standard-Exportordner (Desktop):** `~/Downloads/WebPublish` (wird angelegt). Bestehende Einstellung „Vault“ wird einmalig auf Downloads umgestellt; Einstellung bleibt änderbar. Mobil immer im Vault.
+- **Berichte als Datei:** `_WebPublish/_reports/<Zeitstempel>_….md` im Vault (abschaltbar), zusätzlich zum Fenster.
+- **Bessere Erreichbarkeit:** Ribbon-Symbol mit Menü, Statusleiste „Publisher“ (Desktop), Rechtsklick-Einträge bei Notizen.
+
 ## Entwicklung
 
 ```bash
 npm install
-npm run test     # Typecheck + Tests (node:test, 119 Tests)
+npm run test     # Typecheck + Tests (node:test, 134 Tests)
 npm run lint     # ESLint
 npm run check    # Lint + Tests + Produktions-Build
 npm run build    # installierbares Bundle in dist/ (main.js, manifest.json, styles.css)

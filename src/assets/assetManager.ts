@@ -41,7 +41,8 @@ export function createAssetLookup(resolver: VaultFileResolver): AssetLookup {
 	return {
 		resolve(target: string): string[] {
 			const t = target.trim().replace(/^\.?\//, "");
-			if (!t) {
+			if (!t || /^https?:\/\//i.test(t)) {
+				// External URLs never map to vault files (a same-named local file must not match).
 				return [];
 			}
 			if (all.includes(t)) {

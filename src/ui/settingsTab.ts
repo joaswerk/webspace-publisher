@@ -20,16 +20,17 @@ export class WebspacePublisherSettingTab extends PluginSettingTab {
 			new Setting(containerEl)
 				.setName("Exportpfad-Modus")
 				.setDesc(
-					"Standard ist der Vault-Ordner _WebPublish/_build/. Alternativ ein absoluter lokaler Ordner; ist dieser nicht erreichbar oder beschreibbar, bricht der Export mit Fehler ab (kein Fallback in den Vault).",
+					"Standard: Downloads-Ordner (~/Downloads/WebPublish, wird bei Bedarf angelegt). Alternativ der Vault-Ordner _WebPublish/_build/ oder ein eigener Ordner. Ein eigener Ordner muss bereits existieren; ist er nicht erreichbar oder beschreibbar, bricht der Export mit Fehler ab (kein Fallback).",
 				)
 				.addDropdown((drop) =>
 					drop
-						.addOption("vault-default", "Vault-Standard (_WebPublish/_build/)")
+						.addOption("downloads", "Downloads-Ordner (~/Downloads/WebPublish)")
+						.addOption("vault-default", "Vault-Ordner (_WebPublish/_build/)")
 						.addOption("custom", "Benutzerdefinierter lokaler Ordner")
 						.setValue(this.plugin.settings.buildPathMode)
 						.onChange(async (value) => {
 							this.plugin.settings.buildPathMode =
-								value === "custom" ? "custom" : "vault-default";
+								value === "custom" ? "custom" : value === "vault-default" ? "vault-default" : "downloads";
 							await this.plugin.saveSettings();
 							this.display();
 						}),
@@ -41,8 +42,18 @@ export class WebspacePublisherSettingTab extends PluginSettingTab {
 		}
 
 		new Setting(containerEl)
+			.setName("Bericht als Datei speichern")
+			.setDesc("Jeder Export legt einen Bericht als Markdown-Datei in _WebPublish/_reports/ ab, den du jederzeit in Obsidian öffnen kannst.")
+			.addToggle((t) =>
+				t.setValue(this.plugin.settings.writeReports).onChange(async (v) => {
+					this.plugin.settings.writeReports = v;
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		new Setting(containerEl)
 			.setName("Vault-Exportpfad")
-			.setDesc("Exportpfad innerhalb des Vaults (Standard: _WebPublish/_build/).")
+			.setDesc("Gilt nur im Modus \"Vault-Ordner\" und mobil (Standard: _WebPublish/_build/).")
 			.addText((text) =>
 				text
 					.setValue(this.plugin.settings.vaultBuildPath)

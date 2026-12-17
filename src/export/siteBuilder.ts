@@ -12,6 +12,7 @@ import {
 	parseSiteConfig,
 	SiteConfig,
 } from "../config/siteConfig";
+import { downloadExternalAssets, ExternalFetcher, withExternalAssets } from "../assets/externalAssets";
 import { YamlParser } from "../config/frontmatter";
 import { SiteInfo } from "../discovery/siteScanner";
 import { CollisionError } from "../errors";
@@ -66,6 +67,8 @@ export interface BuildOptions {
 	legalDefaults: LegalDefaults;
 	/** Export images although EXIF/GPS cannot be removed (default: false). */
 	allowUnstrippableImages?: boolean;
+	/** Downloader for `export_external_assets: true`; absent = original URLs stay. */
+	externalFetcher?: ExternalFetcher;
 }
 
 export interface BuiltPage {
@@ -80,6 +83,8 @@ export interface BuildReport {
 	excludedDrafts: string[];
 	/** Notes marked `snippet_only: true`; they are not published as site pages. */
 	excludedSnippetOnly: string[];
+	/** Externally downloaded files (site option export_external_assets): source URL and exported file name. */
+	externalAssets: Array<{ url: string; file: string }>;
 	assets: Array<{ source: string; target: string }>;
 	series: Array<{ name: string; articles: Array<{ title: string; file: string }> }>;
 	templateHtmlOrigin: string;
@@ -138,7 +143,7 @@ export async function buildSite(
 		source,
 	);
 
-	const lookup: AssetLookup = createAssetLookup({ listAllFiles: () => allFiles });
+	let lookup: AssetLookup = createAssetLookup({ listAllFiles: () => allFiles });
 
 	const buildRoot = `${site.id}`;
 	const seriesSlugs = assignSlugs(
@@ -293,6 +298,7 @@ export async function buildSite(
 	}
 
 	const embedRefs = new Set<string>();
+	const externalUrls = new Set<string>();
 	for (const s of selectedSeries) {
 		const sources = [
 			`${s.seriesPath}/index.md`,
@@ -303,14 +309,24 @@ export async function buildSite(
 			if (raw === null) {
 				continue;
 			}
-			collectEmbeds(raw, resolveNote, lookup, embedRefs);
+			collectEmbeds(raw, resolveNote, lookup, embedRefs, config.exportExternalAssets ? externalUrls : undefined);
+		}
+	}
+
+	const external = config.exportExternalAssets
+		? await downloadExternalAssets(externalUrls, options.externalFetcher, warn)
+		: undefined;
+	if (external) {
+		lookup = withExternalAssets(lookup, external);
+		for (const url of external.virtualByUrl.keys()) {
+			embedRefs.add(url);
 		}
 	}
 
 	const manifest = await buildAssetManifest(
 		embedRefs,
 		lookup,
-		(path) => source.readBinary(path),
+		async (path) => external?.bytesByVirtual.get(path) ?? (await source.readBinary(path)),
 		warn,
 		{ allowUnstrippableImages: options.allowUnstrippableImages },
 	);
@@ -443,6 +459,12 @@ export async function buildSite(
 		excludedSnippetOnly: snippetOnly.filter((p) =>
 			selectedSeries.some((s) => p.startsWith(`${s.seriesPath}/`)),
 		),
+		externalAssets: external
+			? [...external.virtualByUrl].flatMap(([url, virtual]) => {
+					const rec = manifest.get(virtual);
+					return rec ? [{ url, file: rec.targetName }] : [];
+				})
+			: [],
 		assets,
 		series: selectedSeries.map((s) => ({
 			name: s.name,

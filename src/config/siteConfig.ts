@@ -26,6 +26,8 @@ export interface SiteConfig {
 	favicon: string;
 	includeMetaLine: boolean;
 	pdfEmbed: boolean;
+	/** Download external images and linked files (audio, video, documents) and export them (default: off). */
+	exportExternalAssets: boolean;
 	indexed: boolean;
 }
 
@@ -107,6 +109,7 @@ export function parseSiteConfig(
 		favicon: str(data.favicon) ?? "",
 		includeMetaLine: bool(data.include_meta_line, true),
 		pdfEmbed: bool(data.pdf_embed, false),
+		exportExternalAssets: bool(data.export_external_assets, false),
 		indexed: bool(data.indexed, true),
 	};
 }

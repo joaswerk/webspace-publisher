@@ -1,0 +1,66 @@
+import { BuildReport } from "../export/siteBuilder";
+import { ShareBuildReport } from "../share/shareBuilder";
+
+export const REPORT_DIR = "_WebPublish/_reports";
+
+function pad(n: number): string {
+	return String(n).padStart(2, "0");
+}
+
+/** `2026-12-17_14-05-09_export-der-site-beispiel.md` (local time, safe characters only). */
+export function reportFileName(date: Date, label: string): string {
+	const stamp = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`;
+	const slug = label
+		.normalize("NFC")
+		.toLowerCase()
+		.replace(/ä/g, "ae")
+		.replace(/ö/g, "oe")
+		.replace(/ü/g, "ue")
+		.replace(/ß/g, "ss")
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "")
+		.slice(0, 50);
+	return `${stamp}${slug ? `_${slug}` : ""}.md`;
+}
+
+function list(title: string, items: string[]): string {
+	return items.length === 0 ? "" : `\n## ${title}\n\n${items.map((i) => `- ${i}`).join("\n")}\n`;
+}
+
+export function formatSiteReport(report: BuildReport, target: string, label: string, date: Date): string {
+	return (
+		`# ${label}\n\n` +
+		`- Zeitpunkt: ${date.toLocaleString("de-DE")}\n` +
+		`- Site: ${report.siteId}\n` +
+		`- Ziel: ${target}\n` +
+		`- ${report.written.length} Datei(en) geschrieben, ${report.warnings.length} Warnung(en)\n` +
+		list(`Warnungen (${report.warnings.length})`, report.warnings.map((w) => `${w.sourcePath}: ${w.message}`)) +
+		list("Ausgeschlossene Entwürfe (draft: true)", report.excludedDrafts) +
+		list("Nur für Snippets (snippet_only: true)", report.excludedSnippetOnly) +
+		list(
+			"Extern geladene Dateien (export_external_assets)",
+			(report.externalAssets ?? []).map((a) => `${a.url} -> ${a.file}`),
+		) +
+		list("Geschriebene Dateien", report.written)
+	);
+}
+
+export function formatShareReport(
+	report: ShareBuildReport,
+	target: string,
+	label: string,
+	date: Date,
+	extra: { naming: string; expiresAt?: string },
+): string {
+	return (
+		`# ${label}\n\n` +
+		`- Zeitpunkt: ${date.toLocaleString("de-DE")}\n` +
+		`- Link: ${report.url}\n` +
+		`- Namensschema: ${extra.naming === "filename" ? "Dateiname (erratbar)" : "Token"}\n` +
+		(extra.expiresAt ? `- expires_at: ${extra.expiresAt}\n` : "") +
+		`- Ziel: ${target}/${report.folder}\n` +
+		list("Hinweise", report.notices) +
+		list(`Warnungen (${report.warnings.length})`, report.warnings.map((w) => `${w.sourcePath}: ${w.message}`)) +
+		list("Geschriebene Dateien", report.written)
+	);
+}

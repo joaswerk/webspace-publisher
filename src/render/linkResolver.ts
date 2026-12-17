@@ -1,5 +1,6 @@
 import { slugify } from "../slug";
 import { escapeAttr } from "../util/html";
+import { isExternalUrl, mediaKindOf } from "../assets/fileTypes";
 
 export interface BuildWarning {
 	sourcePath: string;
@@ -35,7 +36,15 @@ export interface LinkContext {
 }
 
 const WIKILINK_RE = /(!?)\[\[([^\][\n]+?)\]\]/g;
-const MD_IMAGE_RE = /(!\[[^\]\n]*\])\(<?([^)\s>]+)>?\)/g;
+/**
+ * `![alt](url)`, `![alt](<url with spaces>)` and `![alt](url "title")`.
+ * Groups: 1 = `![alt]`, 2 = url in angle brackets, 3 = plain url.
+ */
+export const MD_IMAGE_RE =
+	/(!\[[^\]\n]*\])\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g;
+/** `[text](url)` that is not an image. Groups: 1 = prefix char, 2 = label, 3 = angle url, 4 = plain url. */
+export const MD_LINK_RE =
+	/(^|[^!\\])\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/gm;
 const IMAGE_SIZE_RE = /^\d+(x\d+)?$/;
 
 /**
@@ -90,7 +99,7 @@ export function resolveWikilinksInSource(
 	ctx: LinkContext,
 ): string {
 	return mapOutsideCode(source, (text) =>
-		resolveWikilinksInText(rewriteMarkdownImages(text, ctx), ctx),
+		resolveWikilinksInText(rewriteMarkdownFileLinks(rewriteMarkdownImages(text, ctx), ctx), ctx),
 	);
 }
 
@@ -99,18 +108,22 @@ export function resolveWikilinksInSource(
  * asset. External URLs and data URIs are left alone; unresolved paths are
  * left as written (the asset manifest already reports missing files).
  */
+function decodeUrl(url: string): string {
+	try {
+		return decodeURIComponent(url);
+	} catch {
+		return url;
+	}
+}
+
 function rewriteMarkdownImages(text: string, ctx: LinkContext): string {
-	return text.replace(MD_IMAGE_RE, (full, head: string, url: string) => {
-		if (/^(https?:|data:|#|mailto:)/i.test(url)) {
+	return text.replace(MD_IMAGE_RE, (full, head: string, angle: string | undefined, plain: string | undefined) => {
+		const url = (angle ?? plain ?? "").trim();
+		if (/^(data:|#|mailto:)/i.test(url)) {
 			return full;
 		}
-		let decoded = url;
-		try {
-			decoded = decodeURIComponent(url);
-		} catch {
-			// keep raw
-		}
-		const asset = ctx.assetUrl(decoded);
+		// External URLs are only rewritten when they were downloaded (site option).
+		const asset = isExternalUrl(url) ? ctx.assetUrl(url) : ctx.assetUrl(decodeUrl(url));
 		if (asset === null) {
 			return full;
 		}
@@ -122,6 +135,38 @@ function rewriteMarkdownImages(text: string, ctx: LinkContext): string {
 			? imageHtml(asset, label.slice(0, bar).trim(), sizePart)
 			: imageHtml(asset, label, "");
 	});
+}
+
+/**
+ * `[text](file.mp3)` / `[text](https://host/file.pdf)` -> link to the exported
+ * asset. Only for file types in fileTypes.ts that were actually exported;
+ * everything else (pages, notes, unknown types) is left as written.
+ */
+function rewriteMarkdownFileLinks(text: string, ctx: LinkContext): string {
+	return text.replace(
+		MD_LINK_RE,
+		(full, pre: string, label: string, angle: string | undefined, plain: string | undefined) => {
+			const url = (angle ?? plain ?? "").trim();
+			if (/^(data:|#|mailto:|javascript:)/i.test(url) || mediaKindOf(url) === null) {
+				return full;
+			}
+			const asset = isExternalUrl(url) ? ctx.assetUrl(url) : ctx.assetUrl(decodeUrl(url));
+			return asset === null ? full : `${pre}${linkHtml(asset, label)}`;
+		},
+	);
+}
+
+/** Link to an exported file; the URL is restored from data-aip-href after rendering (see imageHtml). */
+function linkHtml(assetUrl: string, label: string): string {
+	return `<a data-aip-href="${escapeAttr(assetUrl)}">${label}</a>`;
+}
+
+function mediaHtml(kind: "audio" | "video", assetUrl: string, size: string): string {
+	const m = size.match(/^(\d+)(?:x(\d+))?$/);
+	const dims = kind === "video" && m ? ` width="${m[1]}"${m[2] ? ` height="${m[2]}"` : ""}` : "";
+	return kind === "audio"
+		? `<audio controls preload="none" data-aip-src="${escapeAttr(assetUrl)}"></audio>`
+		: `<video controls preload="metadata" data-aip-src="${escapeAttr(assetUrl)}"${dims}></video>`;
 }
 
 function resolveWikilinksInText(source: string, ctx: LinkContext): string {
@@ -160,6 +205,12 @@ function resolveWikilinksInText(source: string, ctx: LinkContext): string {
 				);
 				return alias || noteRef;
 			}
+			if (resolved.length === 0 && mediaKindOf(noteRef) !== null) {
+				const fileAsset = ctx.assetUrl(noteRef);
+				if (fileAsset !== null) {
+					return linkHtml(fileAsset, alias || noteRef.replace(/^.*\//, ""));
+				}
+			}
 			const match = resolved.length === 1 ? resolved[0] : null;
 			if (!match) {
 				ctx.warn(
@@ -190,6 +241,13 @@ function resolveEmbed(
 			return pdfToken(marker);
 		}
 		const name = noteRef.replace(/^.*\//, "");
+		const kind = mediaKindOf(noteRef);
+		if (kind === "audio" || kind === "video") {
+			return mediaHtml(kind, asset, alias);
+		}
+		if (kind === "file") {
+			return linkHtml(asset, alias || name);
+		}
 		// `![[pic.png|300]]` / `![[pic.png|300x200]]`: the alias is a size, not alt text.
 		return IMAGE_SIZE_RE.test(alias)
 			? imageHtml(asset, name, alias)

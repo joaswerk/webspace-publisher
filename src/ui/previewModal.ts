@@ -11,6 +11,8 @@ export class PreviewModal extends Modal {
 		app: App,
 		private readonly report: BuildReport,
 		private readonly buildPath: string,
+		private readonly reportPath: string | null = null,
+		private readonly openReport: (path: string) => void = () => undefined,
 	) {
 		super(app);
 	}
@@ -25,6 +27,16 @@ export class PreviewModal extends Modal {
 			`Site "${this.report.siteId}" wurde nach "${this.buildPath}" exportiert. ` +
 				`${this.report.written.length} Datei(en) geschrieben.`,
 		);
+
+		if (this.reportPath) {
+			const row = contentEl.createEl("p", { text: `Bericht gespeichert: ${this.reportPath} ` });
+			const b = row.createEl("button", { text: "Bericht öffnen" });
+			const path = this.reportPath;
+			b.addEventListener("click", () => {
+				this.openReport(path);
+				this.close();
+			});
+		}
 
 		if (this.report.warnings.length > 0) {
 			contentEl.createEl("h3", { text: `Warnungen (${this.report.warnings.length})` });
@@ -47,6 +59,15 @@ export class PreviewModal extends Modal {
 			const ul = contentEl.createEl("ul");
 			for (const d of this.report.excludedSnippetOnly) {
 				ul.createEl("li", { text: d });
+			}
+		}
+
+		if (this.report.externalAssets.length > 0) {
+			contentEl.createEl("h3", { text: `Extern geladene Dateien (${this.report.externalAssets.length})` });
+			contentEl.createEl("p", { text: "Bitte die Nutzungsrechte dieser Dateien prüfen." });
+			const ulx = contentEl.createEl("ul");
+			for (const a of this.report.externalAssets) {
+				ulx.createEl("li", { text: `${a.url} -> ${a.file}` });
 			}
 		}
 
