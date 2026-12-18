@@ -73,6 +73,9 @@ export interface UploadReportInput {
 	unchanged: number;
 	uploaded: boolean;
 	failure?: string;
+	exportId?: string;
+	/** Local folder with the copies of the replaced server files. */
+	backupDir?: string;
 }
 
 export function formatUploadReport(input: UploadReportInput, label: string, date: Date): string {
@@ -81,7 +84,9 @@ export function formatUploadReport(input: UploadReportInput, label: string, date
 		`- Zeitpunkt: ${date.toLocaleString("de-DE")}\n` +
 		`- Ziel: ${input.target}\n` +
 		`- Lokaler Ordner: ${input.localRoot}\n` +
+		(input.exportId ? `- Export-ID: ${input.exportId}\n` : "") +
 		`- Ergebnis: ${input.uploaded ? "hochgeladen" : "NICHT hochgeladen"}\n` +
+		(input.backupDir ? `- Sicherung der ersetzten Serverdateien: ${input.backupDir}\n` : "") +
 		(input.failure ? `- Fehler: ${input.failure}\n` : "") +
 		`- ${input.added.length} neu, ${input.changed.length} geändert, ${input.unchanged} unverändert (übersprungen)\n` +
 		"- Auf dem Server wird nichts gelöscht.\n" +

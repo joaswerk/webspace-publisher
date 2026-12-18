@@ -3,7 +3,7 @@
 Statischer HTML-Export ausdrücklich ausgewählter Vault-Inhalte nach dem Projektplan v5
 (`Projektplan_Obsidian_AllInkl_Publisher_v5.md`).
 
-## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.5.0)
+## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.6.0)
 
 ### Phase 1 (implementiert und getestet)
 
@@ -55,6 +55,16 @@ Bekannte Grenzen: Die Share-ID hängt am Notizpfad (Umbenennen = neuer Token); W
 
 Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serververwaltung/Löschen.
 
+## Neu in 0.6.0 (Phase 3 vervollständigt)
+
+- **Host-Key-Pinning:** Beim ersten Kontakt zeigt das Plugin den Fingerprint des Servers; erst nach deiner ausdrücklichen Bestätigung wird er gespeichert. Danach wird bei jeder Verbindung streng gegen genau diesen Schlüssel geprüft. Weicht er ab, bricht der Upload ab; es gibt kein automatisches Neu-Vertrauen.
+- **Zielmarker und erlaubte Zielwurzeln:** Einstellungen → Upload (SFTP) → „Erlaubte Zielwurzeln“ (eine pro Zeile). Befehl „Server-Zielwurzel einrichten (Marker anlegen)“ legt `.allinkl-publisher` dort an. Ohne Marker und ohne passende Wurzel wird nichts hochgeladen.
+- **Sicherung vor dem Überschreiben:** Die ersetzten Serverdateien (und das Remote-Manifest) werden lokal gesichert unter `~/.webspace-publisher/backups/<Ziel>/<Zeitstempel>/` (außerhalb des Vaults, Standard 10 Stände je Ziel). Schlägt die Sicherung fehl, wird nichts überschrieben.
+- **Wiederherstellen:** Befehle „Letzten Stand der aktuellen Site wiederherstellen (SFTP)“ und „… des Shares der aktuellen Notiz …“: Sicherung wählen, Vorschau, bestätigen.
+- **Atomarer Upload:** Jede Datei geht erst auf einen temporären Namen und wird dann umbenannt; bei Abbruch bleibt die alte Datei heil, temporäre Reste werden entfernt.
+- **Remote-Manifest** `.publish-manifest.json` im Zielordner (zuletzt, atomar). Es gilt als Wahrheit darüber, was auf dem Server liegt; fehlt es, gilt alles als neu.
+- **Publish-Log** (nur anhängen, ohne Geheimnisse): `~/.webspace-publisher/publish.log` mit Export-ID, Plugin-Version, Ergebnis und Dateilisten.
+
 ## Neu in 0.5.0 (Phase 3: Upload)
 
 - **Upload per SFTP** (nur Desktop): Befehle „Aktuelle Site hochladen (SFTP)“ und „Share der aktuellen Notiz hochladen (SFTP)“ (nur der Ordner dieser einen Notiz), auch im Rechtsklickmenü; nach „Als Share exportieren“ gibt es dort „Jetzt hochladen“. Genutzt wird das SFTP-Programm des Rechners (OpenSSH), Anmeldung nur mit SSH-Schlüssel (kein Passwort, kein Passwort im Vault).
@@ -65,7 +75,7 @@ Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serverv
 - **Ordner-Auswahl:** Button „Auswählen…“ beim eigenen Exportordner.
 - **Menüs:** Rechtsklick zeigt einen ausklappbaren Eintrag „Webspace Publisher“ (mobil flach). Auf Ordnern (Site, Serie, `_WebPublish/sites`) und Notizen kontextabhängig; bei `draft: true` ohne Share/Snippet.
 - Ein Share-Upload überträgt nur den Ordner `shares/s/<Token>/` der einen Notiz.
-- **Noch nicht umgesetzt aus Phase 3 des Projektplans:** Host-Key-Pinning mit ausdrücklicher Bestätigung (derzeit akzeptiert SFTP den ersten Host-Key automatisch, ändert er sich später, bricht der Upload ab), Zielmarker `.allinkl-publisher`, Verzeichnis-Allowlist, Remote-Sicherung vor dem Überschreiben, atomares Ersetzen (`.tmp` + Rename), Remote-Manifest, FTPS.
+- **Noch nicht umgesetzt:** FTPS als Ausweichweg (nur nötig, falls SFTP nicht verfügbar ist), Serveransicht und Löschen (Phase 4).
 
 ## Neu in 0.4.0
 
@@ -80,7 +90,7 @@ Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serverv
 
 ```bash
 npm install
-npm run test     # Typecheck + Tests (node:test, 144 Tests)
+npm run test     # Typecheck + Tests (node:test, 159 Tests)
 npm run lint     # ESLint
 npm run check    # Lint + Tests + Produktions-Build
 npm run build    # installierbares Bundle in dist/ (main.js, manifest.json, styles.css)

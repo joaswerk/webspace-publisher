@@ -3,7 +3,6 @@
  * Linux). The batch is fed through stdin, so no password prompt can appear: the
  * login works with an SSH key only.
  */
-import type { LocalFile } from "./uploadPlan";
 
 export interface SftpConfig {
 	host: string;
@@ -68,36 +67,61 @@ export function quoteSftpArg(value: string): string {
 	return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
-/**
- * Batch for sftp: creates all folders (a failing mkdir for an existing folder is
- * ignored by the leading "-") and then uploads every file. Never deletes anything.
- */
-export function buildSftpBatch(remoteBase: string, localRoot: string, files: LocalFile[]): string {
-	const base = normalizeRemoteBase(remoteBase);
-	const root = localRoot.replace(/\/+$/, "");
+function remoteDirsFor(base: string, rels: string[]): string[] {
 	const dirs = new Set<string>();
 	const baseParts = base.split("/").filter(Boolean);
 	for (let i = 1; i <= baseParts.length; i++) {
 		dirs.add(`/${baseParts.slice(0, i).join("/")}`);
 	}
-	for (const f of files) {
-		const parts = f.rel.split("/");
+	for (const rel of rels) {
+		const parts = rel.split("/");
 		parts.pop();
 		for (let i = 1; i <= parts.length; i++) {
 			dirs.add(`${base}${parts.slice(0, i).join("/")}`);
 		}
 	}
+	return [...dirs].sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b));
+}
+
+/** Name of the temporary upload file next to its target. */
+export function tmpNameFor(finalRemote: string, suffix: string): string {
+	return `${finalRemote}.tmp-${suffix}`;
+}
+
+/**
+ * Atomic upload batch: folders first (a failing mkdir for an existing folder is ignored
+ * by the leading "-"), then per file: upload to a temporary name and rename over the
+ * target, so an interrupted transfer never leaves a half-written file at the real name.
+ * Never deletes anything.
+ */
+export function buildAtomicPutBatch(remoteBase: string, localRoot: string, rels: string[], suffix: string): string {
+	const base = normalizeRemoteBase(remoteBase);
+	const root = localRoot.replace(/\/+$/, "");
 	const lines: string[] = [];
-	for (const d of [...dirs].sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))) {
+	for (const d of remoteDirsFor(base, rels)) {
 		lines.push(`-mkdir ${quoteSftpArg(d)}`);
 	}
-	for (const f of files) {
-		lines.push(`put ${quoteSftpArg(`${root}/${f.rel}`)} ${quoteSftpArg(`${base}${f.rel}`)}`);
+	for (const rel of rels) {
+		const target = `${base}${rel}`;
+		const tmp = tmpNameFor(target, suffix);
+		lines.push(`put ${quoteSftpArg(`${root}/${rel}`)} ${quoteSftpArg(tmp)}`);
+		lines.push(`rename ${quoteSftpArg(tmp)} ${quoteSftpArg(target)}`);
 	}
 	return `${lines.join("\n")}\n`;
 }
 
-export function buildSftpArgs(cfg: SftpConfig): string[] {
+/** Removes the temporary files of an aborted upload (only names this plugin created). */
+export function buildTmpCleanupBatch(remoteBase: string, rels: string[], suffix: string): string {
+	const base = normalizeRemoteBase(remoteBase);
+	return `${rels.map((rel) => `-rm ${quoteSftpArg(tmpNameFor(`${base}${rel}`, suffix))}`).join("\n")}\n`;
+}
+
+/** Downloads files; with `optional` a missing remote file is ignored. */
+export function buildGetBatch(pairs: Array<{ remote: string; local: string; optional: boolean }>): string {
+	return `${pairs.map((p) => `${p.optional ? "-" : ""}get ${quoteSftpArg(p.remote)} ${quoteSftpArg(p.local)}`).join("\n")}\n`;
+}
+
+export function buildSftpArgs(cfg: SftpConfig, knownHostsFile: string): string[] {
 	return [
 		"-b",
 		"-",
@@ -109,8 +133,13 @@ export function buildSftpArgs(cfg: SftpConfig): string[] {
 		"BatchMode=yes",
 		"-o",
 		"IdentitiesOnly=yes",
+		// Only the host key the user confirmed is trusted; a different key aborts the connection.
 		"-o",
-		"StrictHostKeyChecking=accept-new",
+		"StrictHostKeyChecking=yes",
+		"-o",
+		`UserKnownHostsFile=${knownHostsFile}`,
+		"-o",
+		"GlobalKnownHostsFile=/dev/null",
 		"-o",
 		"ConnectTimeout=20",
 		`${cfg.user}@${cfg.host}`,
@@ -139,13 +168,14 @@ export function runSftp(
 	cfg: SftpConfig,
 	batch: string,
 	spawn: SpawnFn,
+	knownHostsFile: string,
 	timeoutMs = 15 * 60 * 1000,
 ): Promise<SftpResult> {
 	return new Promise((resolve, reject) => {
 		let stdout = "";
 		let stderr = "";
 		let done = false;
-		const child = spawn("sftp", buildSftpArgs(cfg));
+		const child = spawn("sftp", buildSftpArgs(cfg, knownHostsFile));
 		const timer = setTimeout(() => {
 			if (!done) {
 				done = true;

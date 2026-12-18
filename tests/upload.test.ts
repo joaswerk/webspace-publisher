@@ -10,8 +10,10 @@ import {
 	planUpload,
 } from "../src/upload/uploadPlan";
 import {
+	buildAtomicPutBatch,
+	buildGetBatch,
 	buildSftpArgs,
-	buildSftpBatch,
+	buildTmpCleanupBatch,
 	explainSftpFailure,
 	normalizeRemoteBase,
 	quoteSftpArg,
@@ -106,29 +108,42 @@ test("validateSftpConfig und validateRemotePath", () => {
 	assert.ok(validateRemotePath("/www/\nx"));
 });
 
-test("Batch: Ordner zuerst (Fehler bei vorhandenen ignoriert), dann put; Anführungszeichen maskiert", () => {
-	const files = [
-		{ rel: "index.html", size: 1, hash: "a" },
-		{ rel: "assets/foto 1.png", size: 1, hash: "b" },
-		{ rel: 'assets/we"ird.png', size: 1, hash: "c" },
-	];
-	const batch = buildSftpBatch("/www/site", "/loc/root/", files);
+test("Batch: Ordner zuerst, dann je Datei put auf .tmp und rename; Anführungszeichen maskiert; nie löschen", () => {
+	const rels = ["index.html", "assets/foto 1.png", 'assets/we"ird.png'];
+	const batch = buildAtomicPutBatch("/www/site", "/loc/root/", rels, "ab12");
 	const lines = batch.trim().split("\n");
 	assert.deepEqual(lines.slice(0, 3), ['-mkdir "/www"', '-mkdir "/www/site"', '-mkdir "/www/site/assets"']);
-	assert.ok(lines.includes('put "/loc/root/index.html" "/www/site/index.html"'));
-	assert.ok(lines.includes('put "/loc/root/assets/foto 1.png" "/www/site/assets/foto 1.png"'));
-	assert.ok(lines.includes('put "/loc/root/assets/we\\"ird.png" "/www/site/assets/we\\"ird.png"'));
-	assert.ok(!/^(rm|rename|rmdir|-rm)/m.test(batch), "nie löschen");
+	assert.ok(lines.includes('put "/loc/root/index.html" "/www/site/index.html.tmp-ab12"'));
+	assert.ok(lines.includes('rename "/www/site/index.html.tmp-ab12" "/www/site/index.html"'));
+	assert.ok(lines.includes('put "/loc/root/assets/foto 1.png" "/www/site/assets/foto 1.png.tmp-ab12"'));
+	assert.ok(lines.includes('put "/loc/root/assets/we\\"ird.png" "/www/site/assets/we\\"ird.png.tmp-ab12"'));
+	assert.ok(!/^(rm|rmdir|-rm)/m.test(batch), "der Upload-Batch löscht nie");
+	assert.ok(lines.indexOf('put "/loc/root/index.html" "/www/site/index.html.tmp-ab12"') < lines.indexOf('rename "/www/site/index.html.tmp-ab12" "/www/site/index.html"'));
 	assert.equal(quoteSftpArg("a\\b"), '"a\\\\b"');
 	assert.throws(() => quoteSftpArg("a\nb"));
 	assert.equal(normalizeRemoteBase("/a//b"), "/a/b/");
 });
 
-test("sftp-Argumente: nur Schlüssel, kein Passwort, Host-Schlüssel streng", () => {
-	const args = buildSftpArgs({ host: "h.example", port: 2222, user: "u", keyPath: "/k/id" });
+test("Aufräum-Batch entfernt ausschließlich die eigenen .tmp-Dateien; Get-Batch optional mit -", () => {
+	const c = buildTmpCleanupBatch("/w/", ["a.html", "x/b.css"], "ab12");
+	assert.equal(c, '-rm "/w/a.html.tmp-ab12"\n-rm "/w/x/b.css.tmp-ab12"\n');
+	assert.equal(
+		buildGetBatch([
+			{ remote: "/w/m", local: "/l/m", optional: false },
+			{ remote: "/w/n", local: "/l/n", optional: true },
+		]),
+		'get "/w/m" "/l/m"\n-get "/w/n" "/l/n"\n',
+	);
+});
+
+test("sftp-Argumente: nur Schlüssel, kein Passwort, nur der bestätigte Host-Key", () => {
+	const args = buildSftpArgs({ host: "h.example", port: 2222, user: "u", keyPath: "/k/id" }, "/tmp/kh");
 	assert.ok(args.includes("BatchMode=yes"));
 	assert.ok(args.includes("IdentitiesOnly=yes"));
-	assert.ok(args.includes("StrictHostKeyChecking=accept-new"));
+	assert.ok(args.includes("StrictHostKeyChecking=yes"));
+	assert.ok(!args.some((a) => /accept-new|=no$/.test(a)), "kein blindes Akzeptieren");
+	assert.ok(args.includes("UserKnownHostsFile=/tmp/kh"));
+	assert.ok(args.includes("GlobalKnownHostsFile=/dev/null"));
 	assert.equal(args[args.indexOf("-P") + 1], "2222");
 	assert.equal(args[args.indexOf("-i") + 1], "/k/id");
 	assert.equal(args[args.length - 1], "u@h.example");
@@ -158,11 +173,11 @@ function fakeSpawn(code: number, stderr = "", stdout = ""): { spawn: () => Spawn
 
 test("runSftp: schreibt den Batch auf stdin und meldet Exit-Code", async () => {
 	const ok = fakeSpawn(0);
-	const r = await runSftp({ host: "h", port: 22, user: "u", keyPath: "k" }, "put x y\n", ok.spawn);
+	const r = await runSftp({ host: "h", port: 22, user: "u", keyPath: "k" }, "put x y\n", ok.spawn, "/tmp/kh");
 	assert.equal(r.code, 0);
 	assert.equal(ok.input(), "put x y\n");
 	const bad = fakeSpawn(255, "user@h: Permission denied (publickey).");
-	const r2 = await runSftp({ host: "h", port: 22, user: "u", keyPath: "k" }, "", bad.spawn);
+	const r2 = await runSftp({ host: "h", port: 22, user: "u", keyPath: "k" }, "", bad.spawn, "/tmp/kh");
 	assert.equal(r2.code, 255);
 	assert.match(explainSftpFailure(r2), /Schlüssel passt nicht/);
 });
@@ -177,7 +192,10 @@ test("explainSftpFailure: typische Fehler auf Deutsch", () => {
 });
 
 test("Einstellungen: SFTP-Standardwerte und Prüfung des Ports", () => {
-	assert.deepEqual(mergeSettings(null).sftp, { host: "", port: 22, user: "", keyPath: "" });
+	assert.deepEqual(mergeSettings(null).sftp, { host: "", port: 22, user: "", keyPath: "", pinnedHosts: {}, allowedRoots: [], backupKeep: 10 });
+	assert.equal(mergeSettings({ sftp: { backupKeep: 0, allowedRoots: [" /www/ ", ""] } }).sftp.backupKeep, 10);
+	assert.deepEqual(mergeSettings({ sftp: { allowedRoots: [" /www/ ", ""] } }).sftp.allowedRoots, ["/www/"]);
+	assert.deepEqual(mergeSettings({ sftp: { pinnedHosts: { "h:22": { entries: [] } } } }).sftp.pinnedHosts, {});
 	assert.equal(mergeSettings({ sftp: { port: 99999, host: " h " } }).sftp.port, 22);
 	assert.equal(mergeSettings({ sftp: { port: 2222, host: " h " } }).sftp.host, "h");
 });

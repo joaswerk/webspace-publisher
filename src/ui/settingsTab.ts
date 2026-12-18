@@ -233,6 +233,43 @@ export class WebspacePublisherSettingTab extends PluginSettingTab {
 						}
 					}),
 				);
+			new Setting(containerEl)
+				.setName("Erlaubte Zielwurzeln auf dem Server")
+				.setDesc("Eine pro Zeile, z. B. /www/htdocs/w0123456/. Das Plugin schreibt nur in Ordner unterhalb dieser Wurzeln, und nur wenn dort eine Markerdatei liegt. Marker anlegen: Befehl „Server-Zielwurzel einrichten (Marker anlegen)“. Der remote_path jeder Site und der Share-Pfad müssen darunter liegen.")
+				.addTextArea((t) =>
+					t.setPlaceholder("/www/htdocs/w0123456/").setValue(sf.allowedRoots.join("\n")).onChange(async (v) => {
+						sf.allowedRoots = v.split("\n").map((l) => l.trim()).filter(Boolean);
+						await this.plugin.saveSettings();
+					}),
+				);
+			new Setting(containerEl)
+				.setName("Sicherungen je Ziel behalten")
+				.setDesc("Vor dem Überschreiben werden die ersetzten Serverdateien lokal gesichert (~/.webspace-publisher/backups/). So viele Stände je Ziel bleiben erhalten (Standard 10). Zurückspielen: Befehl „Letzten Stand … wiederherstellen“.")
+				.addText((t) =>
+					t.setValue(String(sf.backupKeep)).onChange(async (v) => {
+						const n = Number(v.trim());
+						sf.backupKeep = Number.isInteger(n) && n >= 1 && n <= 100 ? n : 10;
+						await this.plugin.saveSettings();
+					}),
+				);
+			const pinnedIds = Object.keys(sf.pinnedHosts);
+			const pinnedSetting = new Setting(containerEl)
+				.setName("Bestätigte Server-Schlüssel")
+				.setDesc(
+					pinnedIds.length === 0
+						? "Noch keiner. Beim ersten Upload zeigt das Plugin den Fingerprint des Servers und fragt nach deiner Bestätigung."
+						: pinnedIds.map((id) => `${id}: ${sf.pinnedHosts[id].entries.map((e) => e.fingerprint).join(", ")}`).join("\n") +
+							"\nÄndert sich der Server-Schlüssel, bricht der Upload ab. Nur wenn du den Wechsel sicher kennst (z. B. neuer Server), darfst du den Eintrag hier entfernen; beim nächsten Upload wirst du erneut gefragt.",
+				);
+			for (const id of pinnedIds) {
+				pinnedSetting.addButton((btn) =>
+					btn.setButtonText(`${id} entfernen`).setWarning().onClick(async () => {
+						delete sf.pinnedHosts[id];
+						await this.plugin.saveSettings();
+						this.display();
+					}),
+				);
+			}
 		}
 
 		containerEl.createEl("h3", { text: "Snippets und Bilder" });

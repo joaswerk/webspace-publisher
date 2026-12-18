@@ -64,6 +64,8 @@ import {
 	reportFileName,
 } from "./report/reportWriter";
 import { UploadModal } from "./ui/uploadModal";
+import { sha256Hex } from "./util/sha256";
+import { randomHex } from "./util/random";
 import {
 	applyUploaded,
 	collectLocalFiles,
@@ -72,19 +74,46 @@ import {
 	parseManifest,
 	planUpload,
 } from "./upload/uploadPlan";
+import { runSftp, SftpConfig, SpawnedProcess, validateSftpConfig } from "./upload/sftp";
 import {
-	buildSftpBatch,
-	explainSftpFailure,
-	normalizeRemoteBase,
-	runSftp,
-	SftpConfig,
-	SpawnedProcess,
-	validateRemotePath,
-	validateSftpConfig,
-} from "./upload/sftp";
+	backupRemote,
+	createMarker,
+	LocalFiles,
+	preflight,
+	SftpRunner,
+	uploadAtomic,
+	writeRemoteManifest,
+} from "./upload/uploadService";
+import { containingRoot, MARKER_NAME, normalizeRemoteDir, remoteDirProblem, REMOTE_MANIFEST_NAME } from "./upload/pathGuard";
+import { hostKeyId, knownHostsContent, parseKeyscan, PinnedHost } from "./upload/hostKeys";
+import {
+	backupSetName,
+	formatLogLine,
+	newExportId,
+	PublishLogEntry,
+	setsToPrune,
+	sortBackupSets,
+	targetFolderName,
+} from "./upload/backups";
+import { chooseBackupSet, confirmDialog, confirmHostKey } from "./ui/confirmModals";
 import type * as ChildProcessModule from "child_process";
 
 const WEB_PUBLISH_ROOT = "_WebPublish";
+
+interface UploadJob {
+	title: string;
+	localDirName: string;
+	absoluteRoot: string | null;
+	host: string;
+	remoteBase: string;
+}
+
+interface PreparedTarget {
+	cfg: SftpConfig;
+	remoteBase: string;
+	root: string;
+	targetKey: string;
+}
 
 interface MenuEntry {
 	title: string;
@@ -139,6 +168,39 @@ interface ExportScope {
 					void this.uploadSite();
 				}
 				return available;
+			},
+		});
+		this.addCommand({
+			id: "setup-remote-roots",
+			name: "Server-Zielwurzel einrichten (Marker anlegen)",
+			checkCallback: (checking) => {
+				if (canUseNodeFs() && !checking) {
+					void this.setupRoots();
+				}
+				return canUseNodeFs();
+			},
+		});
+		this.addCommand({
+			id: "restore-site-upload",
+			name: "Letzten Stand der aktuellen Site wiederherstellen (SFTP)",
+			checkCallback: (checking) => {
+				const ok = canUseNodeFs() && this.currentSiteScope(true) !== null;
+				if (ok && !checking) {
+					void this.uploadSite(undefined, true);
+				}
+				return ok;
+			},
+		});
+		this.addCommand({
+			id: "restore-share-upload",
+			name: "Letzten Stand des Shares der aktuellen Notiz wiederherstellen (SFTP)",
+			checkCallback: (checking) => {
+				const active = this.app.workspace.getActiveFile();
+				const ok = canUseNodeFs() && !!active && active.extension === "md";
+				if (ok && !checking) {
+					void this.uploadShare(undefined, true);
+				}
+				return ok;
 			},
 		});
 		this.addCommand({
@@ -814,7 +876,7 @@ interface ExportScope {
 		return { host: hostOverride || c.host, port: c.port, user: c.user, keyPath: c.keyPath };
 	}
 
-	private async uploadSite(path?: string): Promise<void> {
+	private async uploadSite(path?: string, restore = false): Promise<void> {
 		const label = "Upload der Site";
 		try {
 			const scope = this.currentSiteScope(false, path);
@@ -827,7 +889,7 @@ interface ExportScope {
 				throw new ValidationError("Die _site.md der Site konnte nicht gelesen werden.");
 			}
 			const { absolute } = this.resolveBuildRoot();
-			await this.startUpload({
+			await (restore ? this.restoreUpload.bind(this) : this.startUpload.bind(this))({
 				title: `Site "${scope.site.id}" hochladen`,
 				localDirName: scope.site.id,
 				absoluteRoot: absolute,
@@ -840,7 +902,7 @@ interface ExportScope {
 	}
 
 	/** Uploads exactly the share folder of one note (never other shares). */
-	private async uploadShare(path?: string): Promise<void> {
+	private async uploadShare(path?: string, restore = false): Promise<void> {
 		try {
 			const notePath = this.activeOr(path);
 			if (notePath === null) {
@@ -862,32 +924,97 @@ interface ExportScope {
 				);
 			}
 			const { absolute } = this.resolveBuildRoot();
-			await this.startUpload({
+			await (restore ? this.restoreUpload.bind(this) : this.startUpload.bind(this))({
 				title: `Share "${notePath.split("/").pop()?.replace(/\.md$/i, "") ?? ""}" hochladen`,
 				localDirName: `shares/s/${record.token}`,
 				absoluteRoot: absolute,
 				host: "",
-				remoteBase: `${normalizeRemoteBase(remote)}s/${record.token}/`,
+				remoteBase: `${normalizeRemoteDir(remote)}s/${record.token}/`,
 			});
 		} catch (e) {
 			this.reportError("Upload des Shares", e);
 		}
 	}
 
-	/** Checks everything, shows the preview and uploads only after confirmation. */
-	private async startUpload(job: {
-		title: string;
-		localDirName: string;
-		absoluteRoot: string | null;
-		host: string;
-		remoteBase: string;
-	}): Promise<void> {
-		if (!canUseNodeFs() || !job.absoluteRoot) {
+	// ---- Upload (phase 3) -------------------------------------------------
+
+	/** Local data outside the vault: backups and the publish log. */
+	private dataRoot(): string {
+		return nodePath().join(nodeOs().homedir(), ".webspace-publisher").replace(/\\/g, "/");
+	}
+
+	private localFiles(): LocalFiles {
+		const fs = nodeFs();
+		return {
+			exists: (p) => fs.existsSync(p),
+			read: (p) => (fs.existsSync(p) ? new Uint8Array(fs.readFileSync(p)) : null),
+			write: (p, d) => fs.writeFileSync(p, d),
+			mkdirp: (d) => void fs.mkdirSync(d, { recursive: true }),
+		};
+	}
+
+	/** Pinned host key of the server; at first contact the user must confirm the fingerprint. */
+	private async ensureHostKey(cfg: SftpConfig): Promise<PinnedHost> {
+		const id = hostKeyId(cfg.host, cfg.port);
+		const known = this.settings.sftp.pinnedHosts[id];
+		if (known) {
+			return known;
+		}
+		new Notice(`Hole den Server-Schlüssel von ${cfg.host} …`, 4000);
+		const out = await new Promise<string>((resolve, reject) => {
+			nodeChildProcess().execFile(
+				"ssh-keyscan",
+				["-T", "10", "-p", String(cfg.port), "-t", "ed25519,ecdsa,rsa", cfg.host],
+				{ timeout: 20000 },
+				(err, stdout) => (err && !stdout ? reject(err) : resolve(String(stdout))),
+			);
+		});
+		const entries = parseKeyscan(out);
+		if (entries.length === 0) {
+			throw new ValidationError(
+				`Vom Server ${cfg.host}:${cfg.port} konnte kein Schlüssel abgerufen werden. Host, Port und Internetverbindung prüfen.`,
+			);
+		}
+		if (!(await confirmHostKey(this.app, cfg.host, cfg.port, entries))) {
+			throw new ValidationError("Server-Schlüssel nicht bestätigt: Es wird keine Verbindung aufgebaut.");
+		}
+		const pinned: PinnedHost = { entries, pinnedAt: new Date().toISOString() };
+		this.settings.sftp.pinnedHosts[id] = pinned;
+		await this.saveSettings();
+		return pinned;
+	}
+
+	/** Runner for one operation: a temporary known_hosts file holds only the pinned keys. */
+	private makeRunner(cfg: SftpConfig, pinned: PinnedHost): { runner: SftpRunner; scratch: string; done: () => void } {
+		const fs = nodeFs();
+		const scratch = fs.mkdtempSync(nodePath().join(nodeOs().tmpdir(), "wsp-")).replace(/\\/g, "/");
+		const known = `${scratch}/known_hosts`;
+		fs.writeFileSync(known, knownHostsContent(pinned));
+		const cp = nodeChildProcess();
+		const bin = fs.existsSync("/usr/bin/sftp") ? "/usr/bin/sftp" : "sftp";
+		return {
+			scratch,
+			runner: {
+				run: (batch) =>
+					runSftp(
+						cfg,
+						batch,
+						(_cmd, args) => cp.spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"] }) as unknown as SpawnedProcess,
+						known,
+					),
+			},
+			done: () => fs.rmSync(scratch, { recursive: true, force: true }),
+		};
+	}
+
+	/** Validates settings and target; everything that must hold before any connection. */
+	private async prepareTarget(job: UploadJob): Promise<PreparedTarget> {
+		if (!canUseNodeFs()) {
 			throw new ValidationError("Der Upload funktioniert nur am Desktop.");
 		}
 		const cfg = this.sftpConfigFor(job.host);
 		const problems = validateSftpConfig(cfg);
-		const remoteProblem = validateRemotePath(job.remoteBase);
+		const remoteProblem = remoteDirProblem(job.remoteBase);
 		if (remoteProblem) {
 			problems.push(remoteProblem);
 		}
@@ -896,84 +1023,305 @@ interface ExportScope {
 				`Upload nicht möglich:\n- ${problems.join("\n- ")}\nEinstellungen: Plugin-Einstellungen → Upload (SFTP); Zielordner: remote_path in der _site.md.`,
 			);
 		}
+		const remoteBase = normalizeRemoteDir(job.remoteBase);
+		const roots = this.settings.sftp.allowedRoots;
+		if (roots.length === 0) {
+			throw new ValidationError(
+				'Es sind keine erlaubten Zielwurzeln festgelegt. Trage in den Einstellungen unter "Upload (SFTP)" den Serverordner ein, in dem das Plugin schreiben darf (z. B. /www/htdocs/w0123456/), und führe danach den Befehl "Server-Zielwurzel einrichten" aus.',
+			);
+		}
+		const root = containingRoot(remoteBase, roots);
+		if (!root) {
+			throw new ValidationError(
+				`Der Zielordner ${remoteBase} liegt in keiner erlaubten Zielwurzel (${roots.join(", ")}). Es wird nichts hochgeladen. Passe remote_path oder die Zielwurzeln an.`,
+			);
+		}
 		const fs = nodeFs();
 		if (!fs.existsSync(cfg.keyPath)) {
 			throw new ValidationError(`Die SSH-Schlüsseldatei wurde nicht gefunden: ${cfg.keyPath}`);
 		}
+		return { cfg, remoteBase, root, targetKey: `${cfg.user}@${cfg.host}:${remoteBase}` };
+	}
+
+	private appendPublishLog(entry: PublishLogEntry): void {
+		try {
+			const fs = nodeFs();
+			const dir = this.dataRoot();
+			fs.mkdirSync(dir, { recursive: true });
+			fs.appendFileSync(`${dir}/publish.log`, formatLogLine(entry));
+		} catch (e) {
+			console.error("[webspace-publisher] Publish-Log konnte nicht geschrieben werden:", e);
+		}
+	}
+
+	private backupTargetDir(targetKey: string): string {
+		return `${this.dataRoot()}/backups/${targetFolderName(targetKey, sha256Hex(targetKey).slice(0, 8))}`;
+	}
+
+	private pruneBackups(targetKey: string): string[] {
+		const fs = nodeFs();
+		const dir = this.backupTargetDir(targetKey);
+		if (!fs.existsSync(dir)) {
+			return [];
+		}
+		const old = setsToPrune(fs.readdirSync(dir), this.settings.sftp.backupKeep);
+		for (const name of old) {
+			// Only folders with a backup-set name below this target's backup folder.
+			fs.rmSync(`${dir}/${name}`, { recursive: true, force: true });
+		}
+		return old;
+	}
+
+	/** Checks everything, shows the preview and uploads only after confirmation. */
+	private async startUpload(job: UploadJob): Promise<void> {
+		if (!job.absoluteRoot) {
+			throw new ValidationError("Der Upload funktioniert nur am Desktop.");
+		}
+		const target = await this.prepareTarget(job);
+		const { cfg, remoteBase, root, targetKey } = target;
+		const fs = nodeFs();
 		const localRoot = `${job.absoluteRoot}/${job.localDirName}`.replace(/\\/g, "/");
 		if (!fs.existsSync(localRoot)) {
 			throw new ValidationError(
 				`Es gibt noch nichts zum Hochladen: ${localRoot} existiert nicht. Bitte zuerst exportieren.`,
 			);
 		}
+		const pinned = await this.ensureHostKey(cfg);
+		const { runner, scratch, done } = this.makeRunner(cfg, pinned);
+		try {
+			new Notice("Verbinde mit dem Server und prüfe den Zielordner …", 4000);
+			const pre = await preflight(runner, this.localFiles(), scratch, root, remoteBase);
+			const io: LocalDirIO = {
+				list: (dir) =>
+					fs.readdirSync(dir, { withFileTypes: true }).map((d) => ({
+						name: d.name,
+						isDir: d.isDirectory(),
+						isSymlink: d.isSymbolicLink(),
+					})),
+				read: (p) => new Uint8Array(fs.readFileSync(p)),
+			};
+			const files = collectLocalFiles(localRoot, io);
+			const vault = new VaultIO(this.app.vault.adapter);
+			const manifestPath = `${WEB_PUBLISH_ROOT}/_upload/${manifestFileName(targetKey)}`;
+			// The manifest on the server is the truth about what is there (a wiped or new server, or
+			// uploads from another computer). Without it everything counts as new.
+			// The local copy in the vault is only a record.
+			const baseline = parseManifest(pre.remoteManifestText, targetKey);
+			const plan = planUpload(files, baseline);
+			const toSend = [...plan.added, ...plan.changed];
+			const rels = toSend.map((f) => f.rel);
+			const exportId = newExportId(new Date(), randomHex(4));
+			const logBase = { exportId, pluginVersion: this.manifest.version, target: targetKey, deleted: [] as string[] };
+			const reportBase = {
+				target: targetKey,
+				localRoot,
+				added: plan.added.map((f) => f.rel),
+				changed: plan.changed.map((f) => f.rel),
+				unchanged: plan.unchanged.length,
+			};
+			done();
+
+			new UploadModal(this.app, {
+				title: job.title,
+				targetLabel: targetKey,
+				localRoot,
+				plan,
+				openReport: this.openReport,
+				run: async () => {
+					const run = this.makeRunner(cfg, pinned);
+					const lf = this.localFiles();
+					try {
+						const setName = backupSetName(new Date());
+						const backupDir = `${this.backupTargetDir(targetKey)}/${setName}`;
+						const backup = await backupRemote(run.runner, lf, backupDir, remoteBase, rels);
+						if (backup.backedUp.length === 0) {
+							// Nothing existed on the server yet: no empty backup set.
+							fs.rmSync(backupDir, { recursive: true, force: true });
+						}
+						await uploadAtomic(run.runner, localRoot, remoteBase, rels, exportId.slice(-8).toLowerCase());
+						const next = applyUploaded(baseline, toSend, new Date());
+						next.exportId = exportId;
+						next.pluginVersion = this.manifest.version;
+						const json = JSON.stringify(next, null, 2);
+						await writeRemoteManifest(run.runner, lf, run.scratch, remoteBase, json, exportId.slice(-8).toLowerCase());
+						await vault.ensureDir(`${WEB_PUBLISH_ROOT}/_upload`);
+						await vault.writeText(manifestPath, json);
+						const pruned = this.pruneBackups(targetKey);
+						this.appendPublishLog({
+							...logBase,
+							time: new Date().toISOString(),
+							result: "ok",
+							added: reportBase.added,
+							changed: reportBase.changed,
+							note: pruned.length > 0 ? `Alte Sicherungen entfernt: ${pruned.join(", ")}` : undefined,
+						});
+						const reportPath = await this.saveReport(
+							(d) => formatUploadReport({ ...reportBase, uploaded: true, backupDir: backup.backedUp.length > 0 ? backupDir : undefined, exportId }, job.title, d),
+							job.title,
+						);
+						return {
+							summary:
+								`Fertig: ${toSend.length} Datei(en) hochgeladen, ${plan.unchanged.length} übersprungen.` +
+								(backup.backedUp.length > 0 ? ` Sicherung der ersetzten Serverdateien: ${backupDir}` : ""),
+							reportPath,
+						};
+					} catch (e) {
+						const message = e instanceof Error ? e.message : String(e);
+						this.appendPublishLog({
+							...logBase,
+							time: new Date().toISOString(),
+							result: "error",
+							added: reportBase.added,
+							changed: reportBase.changed,
+							note: message.split("\n")[0],
+						});
+						await this.saveReport(
+							(d) => formatUploadReport({ ...reportBase, uploaded: false, failure: message, exportId }, job.title, d),
+							`${job.title} fehlgeschlagen`,
+						);
+						throw e;
+					} finally {
+						run.done();
+					}
+				},
+			}).open();
+		} catch (e) {
+			done();
+			throw e;
+		}
+	}
+
+	/** Puts a chosen local backup set back on the server (after preview and confirmation). */
+	private async restoreUpload(job: UploadJob): Promise<void> {
+		const target = await this.prepareTarget(job);
+		const { cfg, remoteBase, root, targetKey } = target;
+		const fs = nodeFs();
+		const dir = this.backupTargetDir(targetKey);
+		const names = fs.existsSync(dir) ? sortBackupSets(fs.readdirSync(dir)) : [];
+		if (names.length === 0) {
+			new Notice(`Für ${targetKey} gibt es noch keine Sicherungen.`, 8000);
+			return;
+		}
+		const sets = names.map((n) => ({
+			name: n,
+			label: `${n.replace("T", " ").replace(/-(\d\d)-(\d\d)Z$/, ":$1:$2 UTC")}`,
+		}));
+		const chosen = await chooseBackupSet(this.app, `Sicherung für ${targetKey} wählen`, sets);
+		if (!chosen) {
+			return;
+		}
+		const setDir = `${dir}/${chosen}`;
 		const io: LocalDirIO = {
-			list: (dir) =>
-				fs.readdirSync(dir, { withFileTypes: true }).map((d) => ({
-					name: d.name,
-					isDir: d.isDirectory(),
-					isSymlink: d.isSymbolicLink(),
-				})),
+			list: (d) => fs.readdirSync(d, { withFileTypes: true }).map((x) => ({ name: x.name, isDir: x.isDirectory(), isSymlink: x.isSymbolicLink() })),
 			read: (p) => new Uint8Array(fs.readFileSync(p)),
 		};
-		const files = collectLocalFiles(localRoot, io);
-		const remoteBase = normalizeRemoteBase(job.remoteBase);
-		const targetKey = `${cfg.user}@${cfg.host}:${remoteBase}`;
-		const vault = new VaultIO(this.app.vault.adapter);
-		const manifestPath = `${WEB_PUBLISH_ROOT}/_upload/${manifestFileName(targetKey)}`;
-		const manifest = parseManifest(await vault.readText(manifestPath), targetKey);
-		const plan = planUpload(files, manifest);
-		const toSend = [...plan.added, ...plan.changed];
+		const files = collectLocalFiles(setDir, io);
+		if (files.length === 0) {
+			new Notice("Diese Sicherung enthält keine Dateien.", 8000);
+			return;
+		}
+		const ok = await confirmDialog(
+			this.app,
+			"Stand wiederherstellen?",
+			[
+				`Diese ${files.length} Datei(en) aus der Sicherung ${chosen} werden auf ${targetKey} zurückgespielt und ersetzen den aktuellen Stand. Vorher wird der aktuelle Stand der betroffenen Dateien ebenfalls gesichert. Es wird nichts gelöscht.`,
+			],
+			"Wiederherstellen",
+			files.map((f) => f.rel),
+		);
+		if (!ok) {
+			return;
+		}
+		const pinned = await this.ensureHostKey(cfg);
+		const { runner, scratch, done } = this.makeRunner(cfg, pinned);
+		try {
+			const lf = this.localFiles();
+			await preflight(runner, lf, scratch, root, remoteBase);
+			const rels = files.map((f) => f.rel);
+			const suffix = backupSetName(new Date()).slice(-9, -1).replace(/-/g, "") + "r";
+			const preRestoreDir = `${dir}/${backupSetName(new Date())}`;
+			const pre = await backupRemote(runner, lf, preRestoreDir, remoteBase, rels);
+			if (pre.backedUp.length === 0) {
+				fs.rmSync(preRestoreDir, { recursive: true, force: true });
+			}
+			await uploadAtomic(runner, setDir, remoteBase, rels, suffix);
+			const restored = lf.read(`${setDir}/${REMOTE_MANIFEST_NAME}`);
+			if (restored) {
+				const vault = new VaultIO(this.app.vault.adapter);
+				await vault.ensureDir(`${WEB_PUBLISH_ROOT}/_upload`);
+				await vault.writeText(`${WEB_PUBLISH_ROOT}/_upload/${manifestFileName(targetKey)}`, new TextDecoder().decode(restored));
+			}
+			this.appendPublishLog({
+				time: new Date().toISOString(),
+				exportId: newExportId(new Date(), randomHex(4)),
+				pluginVersion: this.manifest.version,
+				target: targetKey,
+				result: "ok",
+				added: [],
+				changed: rels,
+				deleted: [],
+				note: `Wiederherstellung aus ${chosen}`,
+			});
+			new Notice(`Stand ${chosen} wiederhergestellt (${rels.length} Datei(en)).`, 10000);
+		} finally {
+			done();
+		}
+	}
 
-		new UploadModal(this.app, {
-			title: job.title,
-			targetLabel: targetKey,
-			localRoot,
-			plan,
-			openReport: this.openReport,
-			run: async () => {
-				const reportBase = {
-					target: targetKey,
-					localRoot,
-					added: plan.added.map((f) => f.rel),
-					changed: plan.changed.map((f) => f.rel),
-					unchanged: plan.unchanged.length,
-				};
-				try {
-					const batch = buildSftpBatch(remoteBase, localRoot, toSend);
-					const cp = nodeChildProcess();
-					const bin = fs.existsSync("/usr/bin/sftp") ? "/usr/bin/sftp" : "sftp";
-					const result = await runSftp(
-						cfg,
-						batch,
-						(_cmd, args) => cp.spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"] }) as unknown as SpawnedProcess,
+	/** Creates the marker file in every allowed root after confirmation. */
+	private async setupRoots(): Promise<void> {
+		try {
+			if (!canUseNodeFs()) {
+				new Notice("Das Einrichten funktioniert nur am Desktop.");
+				return;
+			}
+			const cfg = this.sftpConfigFor("");
+			const problems = validateSftpConfig(cfg);
+			const roots = this.settings.sftp.allowedRoots.filter((r) => remoteDirProblem(r) === null);
+			if (roots.length === 0) {
+				problems.push("Keine gültige erlaubte Zielwurzel eingetragen (Einstellungen → Upload (SFTP))");
+			}
+			if (problems.length > 0) {
+				throw new ValidationError(`Einrichten nicht möglich:\n- ${problems.join("\n- ")}`);
+			}
+			if (!nodeFs().existsSync(cfg.keyPath)) {
+				throw new ValidationError(`Die SSH-Schlüsseldatei wurde nicht gefunden: ${cfg.keyPath}`);
+			}
+			const ok = await confirmDialog(
+				this.app,
+				"Zielwurzeln auf dem Server einrichten",
+				[
+					`Auf ${cfg.host} wird in jedem dieser Ordner eine Markerdatei ${MARKER_NAME} angelegt (falls noch nicht vorhanden). Ohne Marker lädt das Plugin dort nichts hoch. Die Ordner müssen auf dem Server schon existieren.`,
+				],
+				"Marker anlegen",
+				roots,
+			);
+			if (!ok) {
+				return;
+			}
+			const pinned = await this.ensureHostKey(cfg);
+			const { runner, scratch, done } = this.makeRunner(cfg, pinned);
+			try {
+				const lf = this.localFiles();
+				const lines: string[] = [];
+				for (const r of roots) {
+					const created = await createMarker(
+						runner,
+						lf,
+						scratch,
+						r,
+						JSON.stringify({ tool: "webspace-publisher", createdAt: new Date().toISOString() }),
+						randomHex(4),
 					);
-					if (result.code !== 0) {
-						const tail = result.stderr.trim().split("\n").slice(-4).join("\n");
-						throw new Error(`${explainSftpFailure(result)}${tail ? `\n\nAusgabe von sftp:\n${tail}` : ""}`);
-					}
-					await vault.ensureDir(`${WEB_PUBLISH_ROOT}/_upload`);
-					await vault.writeText(
-						manifestPath,
-						JSON.stringify(applyUploaded(manifest, toSend, new Date()), null, 2),
-					);
-					const reportPath = await this.saveReport(
-						(d) => formatUploadReport({ ...reportBase, uploaded: true }, job.title, d),
-						job.title,
-					);
-					return {
-						summary: `Fertig: ${toSend.length} Datei(en) hochgeladen, ${plan.unchanged.length} übersprungen.`,
-						reportPath,
-					};
-				} catch (e) {
-					const message = e instanceof Error ? e.message : String(e);
-					await this.saveReport(
-						(d) => formatUploadReport({ ...reportBase, uploaded: false, failure: message }, job.title, d),
-						`${job.title} fehlgeschlagen`,
-					);
-					throw e;
+					lines.push(`${r}: ${created ? "Marker angelegt" : "Marker war schon vorhanden"}`);
 				}
-			},
-		}).open();
+				new Notice(lines.join("\n"), 10000);
+			} finally {
+				done();
+			}
+		} catch (e) {
+			this.reportError("Server-Zielwurzel einrichten", e);
+		}
 	}
 
 	private async initExampleStructure(): Promise<void> {

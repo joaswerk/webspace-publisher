@@ -1,5 +1,6 @@
 import { DEFAULT_LEGAL_URLS } from "./config/siteConfig";
 import type { ShareNaming } from "./share/shareManager";
+import { isPinnedHost, PinnedHost } from "./upload/hostKeys";
 
 export interface ShareTargetSettings {
 	/** Connection profile label (used from phase 3 on; informational in phase 2). */
@@ -17,6 +18,12 @@ export interface SftpSettings {
 	user: string;
 	/** Absolute path to the private SSH key on this computer. */
 	keyPath: string;
+	/** Host keys the user confirmed, by "host:port". Only these are trusted. */
+	pinnedHosts: Record<string, PinnedHost>;
+	/** Remote folders the plugin may write to; each needs a marker file (setup command). */
+	allowedRoots: string[];
+	/** Backup sets kept per target (default 10). */
+	backupKeep: number;
 }
 
 export interface WebspacePublisherSettings {
@@ -59,7 +66,7 @@ export const DEFAULT_SETTINGS: WebspacePublisherSettings = {
 		datenschutz: DEFAULT_LEGAL_URLS.datenschutz,
 	},
 	allowUnstrippableImages: false,
-	sftp: { host: "", port: 22, user: "", keyPath: "" },
+	sftp: { host: "", port: 22, user: "", keyPath: "", pinnedHosts: {}, allowedRoots: [], backupKeep: 10 },
 	shareTarget: { profile: "", remotePath: "", publicBaseUrl: "" },
 	shareNaming: "token",
 	shareExpiryCheckOnStart: true,
@@ -73,7 +80,7 @@ export function defaultSettings(): WebspacePublisherSettings {
 	return {
 		...DEFAULT_SETTINGS,
 		defaultLegalUrls: { ...DEFAULT_SETTINGS.defaultLegalUrls },
-		sftp: { ...DEFAULT_SETTINGS.sftp },
+		sftp: { ...DEFAULT_SETTINGS.sftp, pinnedHosts: {}, allowedRoots: [] },
 		shareTarget: { ...DEFAULT_SETTINGS.shareTarget },
 	};
 }
@@ -102,10 +109,22 @@ export function mergeSettings(stored: unknown): WebspacePublisherSettings {
 
 function normalizeSftp(v: SftpSettings): SftpSettings {
 	const port = Number(v.port);
+	const keep = Number(v.backupKeep);
+	const pinned: Record<string, PinnedHost> = {};
+	if (v.pinnedHosts && typeof v.pinnedHosts === "object") {
+		for (const [k, h] of Object.entries(v.pinnedHosts)) {
+			if (isPinnedHost(h)) {
+				pinned[k] = h;
+			}
+		}
+	}
 	return {
 		host: String(v.host ?? "").trim(),
 		port: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 22,
 		user: String(v.user ?? "").trim(),
 		keyPath: String(v.keyPath ?? "").trim(),
+		pinnedHosts: pinned,
+		allowedRoots: Array.isArray(v.allowedRoots) ? v.allowedRoots.map((r) => String(r).trim()).filter(Boolean) : [],
+		backupKeep: Number.isInteger(keep) && keep >= 1 && keep <= 100 ? keep : 10,
 	};
 }

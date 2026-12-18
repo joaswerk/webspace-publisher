@@ -22,6 +22,9 @@ export interface UploadManifest {
 	/** "host:/remote/path/" - a manifest only applies to exactly this target. */
 	target: string;
 	files: Record<string, ManifestEntry>;
+	/** Export that last wrote this manifest, and the plugin version (traceability). */
+	exportId?: string;
+	pluginVersion?: string;
 }
 
 export interface UploadPlan {

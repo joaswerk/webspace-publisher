@@ -15,3 +15,4 @@ import "./portable.test";
 import "./externalAssets.test";
 import "./reportWriter.test";
 import "./upload.test";
+import "./uploadService.test";

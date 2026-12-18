@@ -15,3 +15,10 @@ export function secureRandomInt(max: number): number {
 		}
 	}
 }
+
+/** `bytes` random bytes as lowercase hex (Web Crypto). */
+export function randomHex(bytes: number): string {
+	const buf = new Uint8Array(bytes);
+	crypto.getRandomValues(buf);
+	return [...buf].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
