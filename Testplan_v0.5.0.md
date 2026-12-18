@@ -52,7 +52,8 @@ Haken setzen, wenn bestanden. Rechts steht das Bemerkungsfeld.
 | Erledigt | Test | Bemerkung |
 |---|---|---|
 | [ ] | Einstellungen → Freigaben: Remote-Pfad gesetzt | |
-| [ ] | Notiz als Share exportieren, dann „Freigaben hochladen (SFTP)“ | |
+| [ ] | Notiz als Share exportieren, dann „Jetzt hochladen (SFTP)“ im Fenster oder Befehl „Share der aktuellen Notiz hochladen“ | |
+| [ ] | Vorschau zeigt nur die Dateien dieses einen Shares (index.html, style.css, .htaccess, ggf. assets) | |
 | [ ] | Share-Link im Browser öffnet die Seite | |
 
 ## G. Fehlerfälle

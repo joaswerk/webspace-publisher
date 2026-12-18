@@ -57,14 +57,15 @@ Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serverv
 
 ## Neu in 0.5.0 (Phase 3: Upload)
 
-- **Upload per SFTP** (nur Desktop): Befehle „Aktuelle Site hochladen (SFTP)“ und „Freigaben hochladen (SFTP)“, auch in Ribbon-Menü und Rechtsklickmenüs. Genutzt wird das SFTP-Programm des Rechners (OpenSSH), Anmeldung nur mit SSH-Schlüssel (kein Passwort, kein Passwort im Vault).
+- **Upload per SFTP** (nur Desktop): Befehle „Aktuelle Site hochladen (SFTP)“ und „Share der aktuellen Notiz hochladen (SFTP)“ (nur der Ordner dieser einen Notiz), auch im Rechtsklickmenü; nach „Als Share exportieren“ gibt es dort „Jetzt hochladen“. Genutzt wird das SFTP-Programm des Rechners (OpenSSH), Anmeldung nur mit SSH-Schlüssel (kein Passwort, kein Passwort im Vault).
 - **Einstellungen:** Plugin-Einstellungen → „Upload (SFTP)“: Server, Benutzer, Port, Schlüsseldatei (Auswählen-Button öffnet den Finder). Zielordner pro Site: `remote_path` in der `_site.md` (optional `remote_host`). Freigaben: Remote-Pfad unter „Freigaben (Share)“; dort entsteht `s/<Token>/`.
 - **Vorschau und Bestätigung:** Vor jedem Upload zeigt ein Fenster neu / geändert / unverändert. Erst nach Klick wird übertragen.
 - **Manifest:** `_WebPublish/_upload/<ziel>.json` merkt sich Hashwerte; nur Neues und Geändertes wird übertragen. Es wird auf dem Server **nie** etwas gelöscht (Phase 4). Bei Fehler wird das Manifest nicht fortgeschrieben.
 - **Bericht** je Upload in `_WebPublish/_reports/`.
 - **Ordner-Auswahl:** Button „Auswählen…“ beim eigenen Exportordner.
 - **Menüs:** Rechtsklick zeigt einen ausklappbaren Eintrag „Webspace Publisher“ (mobil flach). Auf Ordnern (Site, Serie, `_WebPublish/sites`) und Notizen kontextabhängig; bei `draft: true` ohne Share/Snippet.
-- Der Upload der Freigaben überträgt den ganzen Ordner `shares/s/` des Exportordners (auch ältere Freigaben, die dort noch liegen).
+- Ein Share-Upload überträgt nur den Ordner `shares/s/<Token>/` der einen Notiz.
+- **Noch nicht umgesetzt aus Phase 3 des Projektplans:** Host-Key-Pinning mit ausdrücklicher Bestätigung (derzeit akzeptiert SFTP den ersten Host-Key automatisch, ändert er sich später, bricht der Upload ab), Zielmarker `.allinkl-publisher`, Verzeichnis-Allowlist, Remote-Sicherung vor dem Überschreiben, atomares Ersetzen (`.tmp` + Rename), Remote-Manifest, FTPS.
 
 ## Neu in 0.4.0
 

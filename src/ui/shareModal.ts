@@ -23,6 +23,7 @@ export class ShareResultModal extends Modal {
 		private readonly previousUrl?: string,
 		private readonly reportPath: string | null = null,
 		private readonly openReport: (path: string) => void = () => undefined,
+		private readonly onUpload?: () => void,
 	) {
 		super(app);
 	}
@@ -33,7 +34,7 @@ export class ShareResultModal extends Modal {
 		contentEl.addClass("webspace-publisher-report");
 		contentEl.createEl("h2", { text: this.isNew ? "Freigabe erstellt" : "Freigabe aktualisiert" });
 		contentEl.createEl("p", {
-			text: `Lokal exportiert nach "${this.exportRoot}/${this.report.folder}". Hochgeladen wird erst ab Phase 3 - bis dahin ist der Link noch nicht erreichbar.`,
+			text: `Lokal exportiert nach "${this.exportRoot}/${this.report.folder}". Der Link ist erst erreichbar, wenn der Share hochgeladen ist (Befehl „Share der aktuellen Notiz hochladen (SFTP)“).`,
 		});
 		contentEl.createEl("p", { text: this.report.url, cls: "webspace-publisher-url" });
 		if (this.expiresAt) {
@@ -61,6 +62,13 @@ export class ShareResultModal extends Modal {
 		}
 		const copy = contentEl.createEl("button", { text: "Link kopieren" });
 		copy.addEventListener("click", () => void copyText(this.report.url, "Link"));
+		if (this.onUpload) {
+			const up = contentEl.createEl("button", { text: "Jetzt hochladen (SFTP)" });
+			up.addEventListener("click", () => {
+				this.close();
+				this.onUpload?.();
+			});
+		}
 
 		if (this.report.notices.length > 0) {
 			contentEl.createEl("h3", { text: "Hinweise" });

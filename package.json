@@ -1,6 +1,6 @@
 {
   "name": "obsidian-webspace-publisher",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Publish selected Obsidian vault content as static HTML pages (Phase 1: local export).",
   "main": "main.js",
   "private": true,

@@ -142,13 +142,15 @@ interface ExportScope {
 			},
 		});
 		this.addCommand({
-			id: "upload-shares",
-			name: "Freigaben hochladen (SFTP)",
+			id: "upload-share",
+			name: "Share der aktuellen Notiz hochladen (SFTP)",
 			checkCallback: (checking) => {
-				if (canUseNodeFs() && !checking) {
-					void this.uploadShares();
+				const active = this.app.workspace.getActiveFile();
+				const ok = canUseNodeFs() && !!active && active.extension === "md";
+				if (ok && !checking) {
+					void this.uploadShare();
 				}
-				return canUseNodeFs();
+				return ok;
 			},
 		});
 		this.addCommand({
@@ -225,6 +227,9 @@ interface ExportScope {
 		}
 		if (!draft) {
 			entries.push({ title: "Als Share exportieren", icon: "share-2", run: () => void this.shareCurrentNote(path) });
+			if (canUseNodeFs()) {
+				entries.push({ title: "Share hochladen (SFTP)", icon: "upload", run: () => void this.uploadShare(path) });
+			}
 			entries.push({ title: "HTML-Snippet kopieren", icon: "code", run: () => void this.copySnippet(path) });
 		}
 		return entries;
@@ -314,9 +319,6 @@ interface ExportScope {
 			menu.addSeparator();
 		}
 		menu.addItem((i) => i.setTitle("Alle Sites exportieren").setIcon("layers").onClick(() => void this.exportAllSites()));
-		if (canUseNodeFs()) {
-			menu.addItem((i) => i.setTitle("Freigaben hochladen (SFTP)").setIcon("upload").onClick(() => void this.uploadShares()));
-		}
 		menu.addItem((i) => i.setTitle("Freigaben anzeigen").setIcon("list").onClick(() => void this.showShares()));
 		menu.addSeparator();
 		menu.addItem((i) =>
@@ -446,6 +448,7 @@ interface ExportScope {
 				previous?.url,
 				shareReportPath,
 				this.openReport,
+				canUseNodeFs() ? () => void this.uploadShare(notePath) : undefined,
 			).open();
 		} catch (e) {
 			this.reportError(label, e);
@@ -836,24 +839,38 @@ interface ExportScope {
 		}
 	}
 
-	private async uploadShares(): Promise<void> {
+	/** Uploads exactly the share folder of one note (never other shares). */
+	private async uploadShare(path?: string): Promise<void> {
 		try {
-			const { absolute } = this.resolveBuildRoot();
+			const notePath = this.activeOr(path);
+			if (notePath === null) {
+				return;
+			}
+			const { records } = await this.shareManager().listAll();
+			const record = records.find((r) => r.notePath === notePath);
+			if (!record) {
+				new Notice(
+					'Für diese Notiz gibt es noch keinen Share. Bitte zuerst "Als Share exportieren" ausführen.',
+					8000,
+				);
+				return;
+			}
 			const remote = this.settings.shareTarget.remotePath.trim();
 			if (!remote) {
 				throw new ValidationError(
 					'Kein Remote-Pfad für Freigaben gesetzt. Bitte in den Einstellungen unter "Freigaben (Share)" den Pfad auf dem Server eintragen.',
 				);
 			}
+			const { absolute } = this.resolveBuildRoot();
 			await this.startUpload({
-				title: "Freigaben hochladen",
-				localDirName: "shares/s",
+				title: `Share "${notePath.split("/").pop()?.replace(/\.md$/i, "") ?? ""}" hochladen`,
+				localDirName: `shares/s/${record.token}`,
 				absoluteRoot: absolute,
 				host: "",
-				remoteBase: `${normalizeRemoteBase(remote)}s/`,
+				remoteBase: `${normalizeRemoteBase(remote)}s/${record.token}/`,
 			});
 		} catch (e) {
-			this.reportError("Upload der Freigaben", e);
+			this.reportError("Upload des Shares", e);
 		}
 	}
 
