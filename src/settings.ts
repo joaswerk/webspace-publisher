@@ -10,6 +10,15 @@ export interface ShareTargetSettings {
 	publicBaseUrl: string;
 }
 
+/** SFTP login (one account for all sites; key file only, never a password). */
+export interface SftpSettings {
+	host: string;
+	port: number;
+	user: string;
+	/** Absolute path to the private SSH key on this computer. */
+	keyPath: string;
+}
+
 export interface WebspacePublisherSettings {
 	/** Settings schema version; 2 = Downloads folder is the desktop default. */
 	settingsVersion: number;
@@ -22,6 +31,8 @@ export interface WebspacePublisherSettings {
 	defaultLegalUrls: { impressum: string; datenschutz: string };
 	/** Export images although metadata (EXIF/GPS) cannot be removed. Default: off. */
 	allowUnstrippableImages: boolean;
+	/** Upload (phase 3, desktop only). */
+	sftp: SftpSettings;
 	/** Central share target (plan section 4, option A). */
 	shareTarget: ShareTargetSettings;
 	/** Folder naming of new shares: random token (private) or note file name (guessable). */
@@ -48,6 +59,7 @@ export const DEFAULT_SETTINGS: WebspacePublisherSettings = {
 		datenschutz: DEFAULT_LEGAL_URLS.datenschutz,
 	},
 	allowUnstrippableImages: false,
+	sftp: { host: "", port: 22, user: "", keyPath: "" },
 	shareTarget: { profile: "", remotePath: "", publicBaseUrl: "" },
 	shareNaming: "token",
 	shareExpiryCheckOnStart: true,
@@ -61,6 +73,7 @@ export function defaultSettings(): WebspacePublisherSettings {
 	return {
 		...DEFAULT_SETTINGS,
 		defaultLegalUrls: { ...DEFAULT_SETTINGS.defaultLegalUrls },
+		sftp: { ...DEFAULT_SETTINGS.sftp },
 		shareTarget: { ...DEFAULT_SETTINGS.shareTarget },
 	};
 }
@@ -81,7 +94,18 @@ export function mergeSettings(stored: unknown): WebspacePublisherSettings {
 		settingsVersion: 2,
 		buildPathMode: migratedMode === "custom" || migratedMode === "vault-default" ? migratedMode : "downloads",
 		defaultLegalUrls: { ...base.defaultLegalUrls, ...(s.defaultLegalUrls ?? {}) },
+		sftp: normalizeSftp({ ...base.sftp, ...(s.sftp ?? {}) }),
 		shareTarget: { ...base.shareTarget, ...(s.shareTarget ?? {}) },
 		shareNaming: s.shareNaming === "filename" ? "filename" : "token",
+	};
+}
+
+function normalizeSftp(v: SftpSettings): SftpSettings {
+	const port = Number(v.port);
+	return {
+		host: String(v.host ?? "").trim(),
+		port: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 22,
+		user: String(v.user ?? "").trim(),
+		keyPath: String(v.keyPath ?? "").trim(),
 	};
 }

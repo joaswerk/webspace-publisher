@@ -2,6 +2,7 @@ import { App, PluginSettingTab, Setting } from "obsidian";
 import { canUseNodeFs } from "../util/platform";
 import type WebspacePublisherPlugin from "../main";
 import { defaultSettings } from "../settings";
+import { pickFilePath, pickFolderPath } from "./nativePicker";
 
 export class WebspacePublisherSettingTab extends PluginSettingTab {
 	constructor(
@@ -66,7 +67,7 @@ export class WebspacePublisherSettingTab extends PluginSettingTab {
 		if (canUseNodeFs() && this.plugin.settings.buildPathMode === "custom") {
 			new Setting(containerEl)
 				.setName("Benutzerdefinierter Exportordner")
-				.setDesc("Absoluter lokaler Ordner außerhalb des Vaults.")
+				.setDesc("Absoluter lokaler Ordner außerhalb des Vaults. Mit „Auswählen…“ öffnet sich der Finder.")
 				.addText((text) =>
 					text
 						.setPlaceholder("/pfad/zu/export-ordner")
@@ -75,6 +76,16 @@ export class WebspacePublisherSettingTab extends PluginSettingTab {
 							this.plugin.settings.customBuildPath = value;
 							await this.plugin.saveSettings();
 						}),
+				)
+				.addButton((btn) =>
+					btn.setButtonText("Auswählen…").onClick(async () => {
+						const picked = await pickFolderPath();
+						if (picked) {
+							this.plugin.settings.customBuildPath = picked;
+							await this.plugin.saveSettings();
+							this.display();
+						}
+					}),
 				);
 		}
 
@@ -119,7 +130,7 @@ export class WebspacePublisherSettingTab extends PluginSettingTab {
 			);
 		new Setting(containerEl)
 			.setName("Share-Ziel: Profilname")
-			.setDesc("Nur Beschriftung; wird ab Phase 3 (Upload) für das Verbindungsprofil genutzt.")
+			.setDesc("Nur eine Beschriftung, ohne Funktion.")
 			.addText((t) =>
 				t.setValue(st.profile).onChange(async (v) => {
 					st.profile = v.trim();
@@ -128,7 +139,7 @@ export class WebspacePublisherSettingTab extends PluginSettingTab {
 			);
 		new Setting(containerEl)
 			.setName("Share-Ziel: Remote-Pfad")
-			.setDesc("Dokumentenwurzel auf dem Server (ab Phase 3).")
+			.setDesc("Ordner auf dem Server, in dem die Freigaben liegen (z. B. /www/htdocs/w0123456/share/). Dort entsteht s/<Token>/. Wird beim Upload der Freigaben gebraucht.")
 			.addText((t) =>
 				t.setValue(st.remotePath).onChange(async (v) => {
 					st.remotePath = v.trim();
@@ -168,6 +179,61 @@ export class WebspacePublisherSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				}),
 			);
+
+		if (canUseNodeFs()) {
+			containerEl.createEl("h3", { text: "Upload (SFTP)" });
+			containerEl.createEl("p", {
+				text: "Der Upload nutzt das SFTP-Programm deines Rechners und meldet sich nur per SSH-Schlüssel an (kein Passwort). Hochgeladen wird erst nach einer Vorschau und deiner Bestätigung; auf dem Server wird nie etwas gelöscht. Der Zielordner jeder Site steht in der _site.md (remote_path).",
+			});
+			const sf = this.plugin.settings.sftp;
+			new Setting(containerEl)
+				.setName("Server (Host)")
+				.setDesc("z. B. dein All-Inkl-Server wie w0123456.kasserver.com. Eine Site kann in der _site.md mit remote_host einen anderen Server angeben.")
+				.addText((t) =>
+					t.setPlaceholder("w0123456.kasserver.com").setValue(sf.host).onChange(async (v) => {
+						sf.host = v.trim();
+						await this.plugin.saveSettings();
+					}),
+				);
+			new Setting(containerEl)
+				.setName("Benutzername")
+				.setDesc("SSH-/SFTP-Benutzer (bei All-Inkl z. B. ssh-…).")
+				.addText((t) =>
+					t.setValue(sf.user).onChange(async (v) => {
+						sf.user = v.trim();
+						await this.plugin.saveSettings();
+					}),
+				);
+			new Setting(containerEl)
+				.setName("Port")
+				.setDesc("Standard: 22.")
+				.addText((t) =>
+					t.setValue(String(sf.port)).onChange(async (v) => {
+						const n = Number(v.trim());
+						sf.port = Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 22;
+						await this.plugin.saveSettings();
+					}),
+				);
+			new Setting(containerEl)
+				.setName("SSH-Schlüsseldatei")
+				.setDesc("Pfad zur privaten Schlüsseldatei (z. B. ~/.ssh/id_ed25519, aber als vollständiger Pfad). Ist der Schlüssel mit einer Passphrase geschützt, muss er im macOS-Schlüsselbund oder in ssh-agent geladen sein.")
+				.addText((t) =>
+					t.setPlaceholder("/Users/name/.ssh/id_ed25519").setValue(sf.keyPath).onChange(async (v) => {
+						sf.keyPath = v.trim();
+						await this.plugin.saveSettings();
+					}),
+				)
+				.addButton((btn) =>
+					btn.setButtonText("Auswählen…").onClick(async () => {
+						const picked = await pickFilePath();
+						if (picked) {
+							sf.keyPath = picked;
+							await this.plugin.saveSettings();
+							this.display();
+						}
+					}),
+				);
+		}
 
 		containerEl.createEl("h3", { text: "Snippets und Bilder" });
 		new Setting(containerEl)

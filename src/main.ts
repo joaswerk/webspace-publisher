@@ -3,6 +3,7 @@ import {
 	Platform,
 	Menu,
 	TFile,
+	TFolder,
 	requestUrl,
 	Notice,
 	parseYaml,
@@ -23,6 +24,10 @@ function nodeFs(): typeof FsModule {
 function nodeOs(): typeof OsModule {
 	// eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy on purpose, see above
 	return require("os") as typeof OsModule;
+}
+function nodeChildProcess(): typeof ChildProcessModule {
+	// eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy on purpose, desktop only
+	return require("child_process") as typeof ChildProcessModule;
 }
 function nodePath(): typeof PathModule {
 	// eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy on purpose, see above
@@ -51,9 +56,41 @@ import { buildSnippet } from "./export/snippetBuilder";
 import { ShareResultModal, SharesOverviewModal } from "./ui/shareModal";
 import { slugify } from "./slug";
 import { ExternalFetcher } from "./assets/externalAssets";
-import { formatShareReport, formatSiteReport, REPORT_DIR, reportFileName } from "./report/reportWriter";
+import {
+	formatShareReport,
+	formatSiteReport,
+	formatUploadReport,
+	REPORT_DIR,
+	reportFileName,
+} from "./report/reportWriter";
+import { UploadModal } from "./ui/uploadModal";
+import {
+	applyUploaded,
+	collectLocalFiles,
+	LocalDirIO,
+	manifestFileName,
+	parseManifest,
+	planUpload,
+} from "./upload/uploadPlan";
+import {
+	buildSftpBatch,
+	explainSftpFailure,
+	normalizeRemoteBase,
+	runSftp,
+	SftpConfig,
+	SpawnedProcess,
+	validateRemotePath,
+	validateSftpConfig,
+} from "./upload/sftp";
+import type * as ChildProcessModule from "child_process";
 
 const WEB_PUBLISH_ROOT = "_WebPublish";
+
+interface MenuEntry {
+	title: string;
+	icon: string;
+	run: () => void;
+}
 
 interface ExportScope {
 	label: string;
@@ -94,6 +131,27 @@ interface ExportScope {
 			},
 		});
 		this.addCommand({
+			id: "upload-current-site",
+			name: "Aktuelle Site hochladen (SFTP)",
+			checkCallback: (checking) => {
+				const available = canUseNodeFs() && this.currentSiteScope(true) !== null;
+				if (available && !checking) {
+					void this.uploadSite();
+				}
+				return available;
+			},
+		});
+		this.addCommand({
+			id: "upload-shares",
+			name: "Freigaben hochladen (SFTP)",
+			checkCallback: (checking) => {
+				if (canUseNodeFs() && !checking) {
+					void this.uploadShares();
+				}
+				return canUseNodeFs();
+			},
+		});
+		this.addCommand({
 			id: "export-all-sites",
 			name: "Alle Sites lokal exportieren",
 			callback: () => void this.exportAllSites(),
@@ -127,6 +185,8 @@ interface ExportScope {
 			this.app.workspace.on("file-menu", (menu, file) => {
 				if (file instanceof TFile && file.extension === "md") {
 					this.addFileMenuItems(menu, file.path);
+				} else if (file instanceof TFolder) {
+					this.addFolderMenuItems(menu, file.path);
 				}
 			}),
 		);
@@ -147,23 +207,99 @@ interface ExportScope {
 
 	private warnedMobileExportRoot = false;
 
-	/** Items for one note: series/site export (if it is part of a site), share and snippet. */
-	private addFileMenuItems(menu: Menu, path: string): void {
-		menu.addSeparator();
+	/** One entry of a Publisher menu. */
+	private entriesForNote(path: string): MenuEntry[] {
+		const entries: MenuEntry[] = [];
+		const draft = this.app.metadataCache.getCache(path)?.frontmatter?.draft === true;
 		if (this.currentSeriesScope(true, path) !== null) {
-			menu.addItem((i) =>
-				i.setTitle("Publisher: Serie exportieren").setIcon("upload-cloud").onClick(() => void this.exportCurrentSeries(path)),
-			);
-			menu.addItem((i) =>
-				i.setTitle("Publisher: Site exportieren").setIcon("upload-cloud").onClick(() => void this.exportCurrentSite(path)),
-			);
+			entries.push({ title: "Serie exportieren", icon: "upload-cloud", run: () => void this.exportCurrentSeries(path) });
+			entries.push({ title: "Site exportieren", icon: "upload-cloud", run: () => void this.exportCurrentSite(path) });
+			if (canUseNodeFs()) {
+				entries.push({ title: "Site hochladen (SFTP)", icon: "upload", run: () => void this.uploadSite(path) });
+			}
+		} else if (this.currentSiteScope(true, path) !== null) {
+			entries.push({ title: "Site exportieren", icon: "upload-cloud", run: () => void this.exportCurrentSite(path) });
+			if (canUseNodeFs()) {
+				entries.push({ title: "Site hochladen (SFTP)", icon: "upload", run: () => void this.uploadSite(path) });
+			}
 		}
-		menu.addItem((i) =>
-			i.setTitle("Publisher: Als Share exportieren").setIcon("share-2").onClick(() => void this.shareCurrentNote(path)),
-		);
-		menu.addItem((i) =>
-			i.setTitle("Publisher: HTML-Snippet kopieren").setIcon("code").onClick(() => void this.copySnippet(path)),
-		);
+		if (!draft) {
+			entries.push({ title: "Als Share exportieren", icon: "share-2", run: () => void this.shareCurrentNote(path) });
+			entries.push({ title: "HTML-Snippet kopieren", icon: "code", run: () => void this.copySnippet(path) });
+		}
+		return entries;
+	}
+
+	private entriesForFolder(path: string): MenuEntry[] {
+		const entries: MenuEntry[] = [];
+		const folderKey = `${path}/.`;
+		const sites = this.scanQuiet();
+		if (path === `${WEB_PUBLISH_ROOT}/sites`) {
+			entries.push({ title: "Alle Sites exportieren", icon: "layers", run: () => void this.exportAllSites() });
+			return entries;
+		}
+		for (const site of sites) {
+			if (site.sitePath === path) {
+				entries.push({ title: "Site exportieren", icon: "upload-cloud", run: () => void this.exportCurrentSite(folderKey) });
+				if (canUseNodeFs()) {
+					entries.push({ title: "Site hochladen (SFTP)", icon: "upload", run: () => void this.uploadSite(folderKey) });
+				}
+				return entries;
+			}
+			for (const series of site.series) {
+				if (series.seriesPath === path) {
+					entries.push({ title: "Serie exportieren", icon: "upload-cloud", run: () => void this.exportCurrentSeries(folderKey) });
+					entries.push({ title: "Site exportieren", icon: "upload-cloud", run: () => void this.exportCurrentSite(folderKey) });
+					if (canUseNodeFs()) {
+						entries.push({ title: "Site hochladen (SFTP)", icon: "upload", run: () => void this.uploadSite(folderKey) });
+					}
+					return entries;
+				}
+			}
+		}
+		return entries;
+	}
+
+	/**
+	 * Adds entries to a context menu: one expandable "Webspace Publisher" entry where
+	 * the platform supports submenus (desktop), otherwise flat entries with a prefix.
+	 */
+	private addEntries(menu: Menu, entries: MenuEntry[]): void {
+		if (entries.length === 0) {
+			return;
+		}
+		menu.addSeparator();
+		const canNest = !Platform.isMobile;
+		if (canNest) {
+			let nested = false;
+			menu.addItem((item) => {
+				item.setTitle("Webspace Publisher").setIcon("upload-cloud");
+				const withSub = item as unknown as { setSubmenu?: () => Menu };
+				if (typeof withSub.setSubmenu === "function") {
+					const sub = withSub.setSubmenu();
+					for (const e of entries) {
+						sub.addItem((i) => i.setTitle(e.title).setIcon(e.icon).onClick(e.run));
+					}
+					nested = true;
+				}
+			});
+			if (nested) {
+				return;
+			}
+			// Submenus unavailable in this Obsidian version: the placeholder item above stays
+			// harmless, flat entries follow.
+		}
+		for (const e of entries) {
+			menu.addItem((i) => i.setTitle(`Publisher: ${e.title}`).setIcon(e.icon).onClick(e.run));
+		}
+	}
+
+	private addFileMenuItems(menu: Menu, path: string): void {
+		this.addEntries(menu, this.entriesForNote(path));
+	}
+
+	private addFolderMenuItems(menu: Menu, path: string): void {
+		this.addEntries(menu, this.entriesForFolder(path));
 	}
 
 	/** Menu of the ribbon icon and the status bar button. */
@@ -172,23 +308,15 @@ interface ExportScope {
 		const active = this.app.workspace.getActiveFile();
 		const activePath = active && active.extension === "md" ? active.path : null;
 		if (activePath) {
-			if (this.currentSeriesScope(true, activePath) !== null) {
-				menu.addItem((i) =>
-					i.setTitle("Aktuelle Serie exportieren").setIcon("upload-cloud").onClick(() => void this.exportCurrentSeries(activePath)),
-				);
-				menu.addItem((i) =>
-					i.setTitle("Aktuelle Site exportieren").setIcon("upload-cloud").onClick(() => void this.exportCurrentSite(activePath)),
-				);
+			for (const e of this.entriesForNote(activePath)) {
+				menu.addItem((i) => i.setTitle(e.title).setIcon(e.icon).onClick(e.run));
 			}
-			menu.addItem((i) =>
-				i.setTitle("Aktuelle Notiz als Share exportieren").setIcon("share-2").onClick(() => void this.shareCurrentNote(activePath)),
-			);
-			menu.addItem((i) =>
-				i.setTitle("HTML-Snippet der Notiz kopieren").setIcon("code").onClick(() => void this.copySnippet(activePath)),
-			);
 			menu.addSeparator();
 		}
 		menu.addItem((i) => i.setTitle("Alle Sites exportieren").setIcon("layers").onClick(() => void this.exportAllSites()));
+		if (canUseNodeFs()) {
+			menu.addItem((i) => i.setTitle("Freigaben hochladen (SFTP)").setIcon("upload").onClick(() => void this.uploadShares()));
+		}
 		menu.addItem((i) => i.setTitle("Freigaben anzeigen").setIcon("list").onClick(() => void this.showShares()));
 		menu.addSeparator();
 		menu.addItem((i) =>
@@ -413,14 +541,14 @@ interface ExportScope {
 	 * the report; `target` writes relative to that root. Sources are always
 	 * read from the vault (see runExport), never from the export target.
 	 */
-	private resolveBuildRoot(): { label: string; target: TargetIO } {
+	private resolveBuildRoot(): { label: string; target: TargetIO; absolute: string | null } {
 		const { buildPathMode, vaultBuildPath, customBuildPath } = this.settings;
 		if (buildPathMode === "downloads" && canUseNodeFs()) {
 			const absolute = nodePath().join(nodeOs().homedir(), "Downloads", "WebPublish");
 			const target = new FsTargetIO(absolute);
 			target.ensureRoot();
 			target.assertWritable();
-			return { label: absolute, target };
+			return { label: absolute, target, absolute };
 		}
 		if (buildPathMode === "custom" && !canUseNodeFs()) {
 			if (!this.warnedMobileExportRoot) {
@@ -441,15 +569,17 @@ interface ExportScope {
 			const absolute = path.resolve(custom);
 			const target = new FsTargetIO(absolute);
 			target.assertWritable();
-			return { label: absolute, target };
+			return { label: absolute, target, absolute };
 		}
 		const vaultRoot = normalizeVaultPath(vaultBuildPath || "_WebPublish/_build/").replace(
 			/\/+$/,
 			"",
 		);
+		const basePath = (this.app.vault.adapter as { getBasePath?: () => string }).getBasePath?.();
 		return {
 			label: vaultRoot,
 			target: new VaultIO(this.app.vault.adapter, vaultRoot),
+			absolute: basePath && canUseNodeFs() ? `${basePath.replace(/\\/g, "/")}/${vaultRoot}` : null,
 		};
 	}
 
@@ -674,6 +804,159 @@ interface ExportScope {
 			return;
 		}
 		await this.runExport("Export aller Sites", sites);
+	}
+
+	private sftpConfigFor(hostOverride: string): SftpConfig {
+		const c = this.settings.sftp;
+		return { host: hostOverride || c.host, port: c.port, user: c.user, keyPath: c.keyPath };
+	}
+
+	private async uploadSite(path?: string): Promise<void> {
+		const label = "Upload der Site";
+		try {
+			const scope = this.currentSiteScope(false, path);
+			if (!scope || !scope.site) {
+				new Notice("Die Notiz gehört zu keiner Site unter _WebPublish/sites/.");
+				return;
+			}
+			const ctx = await this.siteConfigFor(`${scope.site.sitePath}/_site.md`);
+			if (!ctx) {
+				throw new ValidationError("Die _site.md der Site konnte nicht gelesen werden.");
+			}
+			const { absolute } = this.resolveBuildRoot();
+			await this.startUpload({
+				title: `Site "${scope.site.id}" hochladen`,
+				localDirName: scope.site.id,
+				absoluteRoot: absolute,
+				host: ctx.config.remoteHost,
+				remoteBase: ctx.config.remotePath,
+			});
+		} catch (e) {
+			this.reportError(label, e);
+		}
+	}
+
+	private async uploadShares(): Promise<void> {
+		try {
+			const { absolute } = this.resolveBuildRoot();
+			const remote = this.settings.shareTarget.remotePath.trim();
+			if (!remote) {
+				throw new ValidationError(
+					'Kein Remote-Pfad für Freigaben gesetzt. Bitte in den Einstellungen unter "Freigaben (Share)" den Pfad auf dem Server eintragen.',
+				);
+			}
+			await this.startUpload({
+				title: "Freigaben hochladen",
+				localDirName: "shares/s",
+				absoluteRoot: absolute,
+				host: "",
+				remoteBase: `${normalizeRemoteBase(remote)}s/`,
+			});
+		} catch (e) {
+			this.reportError("Upload der Freigaben", e);
+		}
+	}
+
+	/** Checks everything, shows the preview and uploads only after confirmation. */
+	private async startUpload(job: {
+		title: string;
+		localDirName: string;
+		absoluteRoot: string | null;
+		host: string;
+		remoteBase: string;
+	}): Promise<void> {
+		if (!canUseNodeFs() || !job.absoluteRoot) {
+			throw new ValidationError("Der Upload funktioniert nur am Desktop.");
+		}
+		const cfg = this.sftpConfigFor(job.host);
+		const problems = validateSftpConfig(cfg);
+		const remoteProblem = validateRemotePath(job.remoteBase);
+		if (remoteProblem) {
+			problems.push(remoteProblem);
+		}
+		if (problems.length > 0) {
+			throw new ValidationError(
+				`Upload nicht möglich:\n- ${problems.join("\n- ")}\nEinstellungen: Plugin-Einstellungen → Upload (SFTP); Zielordner: remote_path in der _site.md.`,
+			);
+		}
+		const fs = nodeFs();
+		if (!fs.existsSync(cfg.keyPath)) {
+			throw new ValidationError(`Die SSH-Schlüsseldatei wurde nicht gefunden: ${cfg.keyPath}`);
+		}
+		const localRoot = `${job.absoluteRoot}/${job.localDirName}`.replace(/\\/g, "/");
+		if (!fs.existsSync(localRoot)) {
+			throw new ValidationError(
+				`Es gibt noch nichts zum Hochladen: ${localRoot} existiert nicht. Bitte zuerst exportieren.`,
+			);
+		}
+		const io: LocalDirIO = {
+			list: (dir) =>
+				fs.readdirSync(dir, { withFileTypes: true }).map((d) => ({
+					name: d.name,
+					isDir: d.isDirectory(),
+					isSymlink: d.isSymbolicLink(),
+				})),
+			read: (p) => new Uint8Array(fs.readFileSync(p)),
+		};
+		const files = collectLocalFiles(localRoot, io);
+		const remoteBase = normalizeRemoteBase(job.remoteBase);
+		const targetKey = `${cfg.user}@${cfg.host}:${remoteBase}`;
+		const vault = new VaultIO(this.app.vault.adapter);
+		const manifestPath = `${WEB_PUBLISH_ROOT}/_upload/${manifestFileName(targetKey)}`;
+		const manifest = parseManifest(await vault.readText(manifestPath), targetKey);
+		const plan = planUpload(files, manifest);
+		const toSend = [...plan.added, ...plan.changed];
+
+		new UploadModal(this.app, {
+			title: job.title,
+			targetLabel: targetKey,
+			localRoot,
+			plan,
+			openReport: this.openReport,
+			run: async () => {
+				const reportBase = {
+					target: targetKey,
+					localRoot,
+					added: plan.added.map((f) => f.rel),
+					changed: plan.changed.map((f) => f.rel),
+					unchanged: plan.unchanged.length,
+				};
+				try {
+					const batch = buildSftpBatch(remoteBase, localRoot, toSend);
+					const cp = nodeChildProcess();
+					const bin = fs.existsSync("/usr/bin/sftp") ? "/usr/bin/sftp" : "sftp";
+					const result = await runSftp(
+						cfg,
+						batch,
+						(_cmd, args) => cp.spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"] }) as unknown as SpawnedProcess,
+					);
+					if (result.code !== 0) {
+						const tail = result.stderr.trim().split("\n").slice(-4).join("\n");
+						throw new Error(`${explainSftpFailure(result)}${tail ? `\n\nAusgabe von sftp:\n${tail}` : ""}`);
+					}
+					await vault.ensureDir(`${WEB_PUBLISH_ROOT}/_upload`);
+					await vault.writeText(
+						manifestPath,
+						JSON.stringify(applyUploaded(manifest, toSend, new Date()), null, 2),
+					);
+					const reportPath = await this.saveReport(
+						(d) => formatUploadReport({ ...reportBase, uploaded: true }, job.title, d),
+						job.title,
+					);
+					return {
+						summary: `Fertig: ${toSend.length} Datei(en) hochgeladen, ${plan.unchanged.length} übersprungen.`,
+						reportPath,
+					};
+				} catch (e) {
+					const message = e instanceof Error ? e.message : String(e);
+					await this.saveReport(
+						(d) => formatUploadReport({ ...reportBase, uploaded: false, failure: message }, job.title, d),
+						`${job.title} fehlgeschlagen`,
+					);
+					throw e;
+				}
+			},
+		}).open();
 	}
 
 	private async initExampleStructure(): Promise<void> {

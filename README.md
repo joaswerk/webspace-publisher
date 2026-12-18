@@ -3,7 +3,7 @@
 Statischer HTML-Export ausdrücklich ausgewählter Vault-Inhalte nach dem Projektplan v5
 (`Projektplan_Obsidian_AllInkl_Publisher_v5.md`).
 
-## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.4.0)
+## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.5.0)
 
 ### Phase 1 (implementiert und getestet)
 
@@ -55,6 +55,17 @@ Bekannte Grenzen: Die Share-ID hängt am Notizpfad (Umbenennen = neuer Token); W
 
 Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serververwaltung/Löschen.
 
+## Neu in 0.5.0 (Phase 3: Upload)
+
+- **Upload per SFTP** (nur Desktop): Befehle „Aktuelle Site hochladen (SFTP)“ und „Freigaben hochladen (SFTP)“, auch in Ribbon-Menü und Rechtsklickmenüs. Genutzt wird das SFTP-Programm des Rechners (OpenSSH), Anmeldung nur mit SSH-Schlüssel (kein Passwort, kein Passwort im Vault).
+- **Einstellungen:** Plugin-Einstellungen → „Upload (SFTP)“: Server, Benutzer, Port, Schlüsseldatei (Auswählen-Button öffnet den Finder). Zielordner pro Site: `remote_path` in der `_site.md` (optional `remote_host`). Freigaben: Remote-Pfad unter „Freigaben (Share)“; dort entsteht `s/<Token>/`.
+- **Vorschau und Bestätigung:** Vor jedem Upload zeigt ein Fenster neu / geändert / unverändert. Erst nach Klick wird übertragen.
+- **Manifest:** `_WebPublish/_upload/<ziel>.json` merkt sich Hashwerte; nur Neues und Geändertes wird übertragen. Es wird auf dem Server **nie** etwas gelöscht (Phase 4). Bei Fehler wird das Manifest nicht fortgeschrieben.
+- **Bericht** je Upload in `_WebPublish/_reports/`.
+- **Ordner-Auswahl:** Button „Auswählen…“ beim eigenen Exportordner.
+- **Menüs:** Rechtsklick zeigt einen ausklappbaren Eintrag „Webspace Publisher“ (mobil flach). Auf Ordnern (Site, Serie, `_WebPublish/sites`) und Notizen kontextabhängig; bei `draft: true` ohne Share/Snippet.
+- Der Upload der Freigaben überträgt den ganzen Ordner `shares/s/` des Exportordners (auch ältere Freigaben, die dort noch liegen).
+
 ## Neu in 0.4.0
 
 - **Bilder:** `![](<Ordner/Mein Bild.png>)` und `![x](bild.png "Titel")` werden jetzt exportiert.
@@ -68,7 +79,7 @@ Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serverv
 
 ```bash
 npm install
-npm run test     # Typecheck + Tests (node:test, 134 Tests)
+npm run test     # Typecheck + Tests (node:test, 144 Tests)
 npm run lint     # ESLint
 npm run check    # Lint + Tests + Produktions-Build
 npm run build    # installierbares Bundle in dist/ (main.js, manifest.json, styles.css)

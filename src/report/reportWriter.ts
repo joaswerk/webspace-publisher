@@ -64,3 +64,28 @@ export function formatShareReport(
 		list("Geschriebene Dateien", report.written)
 	);
 }
+
+export interface UploadReportInput {
+	target: string;
+	localRoot: string;
+	added: string[];
+	changed: string[];
+	unchanged: number;
+	uploaded: boolean;
+	failure?: string;
+}
+
+export function formatUploadReport(input: UploadReportInput, label: string, date: Date): string {
+	return (
+		`# ${label}\n\n` +
+		`- Zeitpunkt: ${date.toLocaleString("de-DE")}\n` +
+		`- Ziel: ${input.target}\n` +
+		`- Lokaler Ordner: ${input.localRoot}\n` +
+		`- Ergebnis: ${input.uploaded ? "hochgeladen" : "NICHT hochgeladen"}\n` +
+		(input.failure ? `- Fehler: ${input.failure}\n` : "") +
+		`- ${input.added.length} neu, ${input.changed.length} geändert, ${input.unchanged} unverändert (übersprungen)\n` +
+		"- Auf dem Server wird nichts gelöscht.\n" +
+		list("Neue Dateien", input.added) +
+		list("Geänderte Dateien", input.changed)
+	);
+}

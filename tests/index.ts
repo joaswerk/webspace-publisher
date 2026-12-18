@@ -14,3 +14,4 @@ import "./snippetBuilder.test";
 import "./portable.test";
 import "./externalAssets.test";
 import "./reportWriter.test";
+import "./upload.test";
