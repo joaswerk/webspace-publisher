@@ -16,3 +16,6 @@ import "./externalAssets.test";
 import "./reportWriter.test";
 import "./upload.test";
 import "./uploadService.test";
+import "./mainSite.test";
+import "./imageText.test";
+import "./mainSiteBuild.test";

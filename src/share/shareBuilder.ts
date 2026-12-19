@@ -12,6 +12,8 @@ import {
 	PageAssets,
 } from "../export/pagePipeline";
 import { PageRenderer, SourceIO, TargetIO } from "../export/siteBuilder";
+import { IMAGE_TEXT_CSS, prepareImageSyntax } from "../render/imageText";
+import { insertIntoHead } from "../site/pageChrome";
 import { replaceTemplatePlaceholders } from "../render/placeholder";
 import { BuildWarning, resolveWikilinksInSource } from "../render/linkResolver";
 import { resolveTemplate } from "../templates/templateResolver";
@@ -121,7 +123,7 @@ export async function buildShare(
 		warn: warnHere,
 	});
 	const rendered = await renderer.render(
-		resolveWikilinksInSource(fm.body, ctx),
+		resolveWikilinksInSource(prepareImageSyntax(fm.body), ctx),
 		notePath,
 		warnHere,
 	);
@@ -153,7 +155,7 @@ export async function buildShare(
 
 	const title = fm.title || (notePath.split("/").pop() as string).replace(/\.md$/i, "");
 	const description = descriptionFrom(fm.description, fm.body);
-	const page = replaceTemplatePlaceholders(templateSet.templateHtml, {
+	const pageRaw = replaceTemplatePlaceholders(templateSet.templateHtml, {
 		TITLE: { escaped: title },
 		DESCRIPTION: { escaped: description },
 		LANG: { escaped: input.language },
@@ -165,13 +167,17 @@ export async function buildShare(
 		FAVICON_HREF: { raw: "" },
 		STYLESHEET_HREF: { raw: `<link rel="stylesheet" href="${escapeAttr("style.css")}">` },
 		MENU: { raw: "" },
-		META_INFO: { raw: buildMetaLine(fm.updated, fm.body) },
+		META_INFO: { raw: buildMetaLine(fm.updated, fm.body, fm.look.readingTime === true) },
 		CONTENT: { raw: html },
 		PREV_NEXT: { raw: "" },
 		FOOTER: {
 			raw: footerEnabled ? buildLegalFooter(input.impressumUrl, input.datenschutzUrl) : "",
 		},
 	});
+
+	const page = html.includes("aip-imgtext")
+		? insertIntoHead(pageRaw, `<style>${IMAGE_TEXT_CSS}</style>`)[0]
+		: pageRaw;
 
 	const folder = `${SHARE_ROOT}/s/${record.token}`;
 	const written: string[] = [];

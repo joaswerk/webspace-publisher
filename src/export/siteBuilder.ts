@@ -27,6 +27,10 @@ import { replaceTemplatePlaceholders } from "../render/placeholder";
 import { replaceSeriesList } from "../render/postprocess";
 import { resolveTemplate, TemplateReader } from "../templates/templateResolver";
 import { escapeAttr, escapeHtml } from "../util/html";
+import { prepareImageSyntax } from "../render/imageText";
+import { loadMainSite, MainSiteCache, MainSiteData, renderSiteHeader, SITE_MENU_SCRIPT } from "../site/mainSite";
+import { adaptTemplateForMainSite, buildHeadExtra, insertIntoHead, mergeLook } from "../site/pageChrome";
+import { prepareSiteStyles, SiteStylesResult } from "../site/siteStyles";
 import {
 	buildLegalFooter,
 	buildMetaLine,
@@ -69,6 +73,8 @@ export interface BuildOptions {
 	allowUnstrippableImages?: boolean;
 	/** Downloader for `export_external_assets: true`; absent = original URLs stay. */
 	externalFetcher?: ExternalFetcher;
+	/** Cache for the main website data (`hauptseite`); last good result is used when it is unreachable. */
+	mainSiteCache?: MainSiteCache;
 }
 
 export interface BuiltPage {
@@ -144,6 +150,27 @@ export async function buildSite(
 	);
 
 	let lookup: AssetLookup = createAssetLookup({ listAllFiles: () => allFiles });
+
+	// Main website (hauptseite): menu, footer, stylesheets - read at every export.
+	let mainSite: MainSiteData | null = null;
+	let siteStyles: SiteStylesResult | null = null;
+	if (config.mainSiteUrl) {
+		const warnMain = (m: string) => warn(site.siteConfigPath, m);
+		mainSite = await loadMainSite(config.mainSiteUrl, options.externalFetcher, options.mainSiteCache, warnMain);
+		if (mainSite) {
+			siteStyles = await prepareSiteStyles(
+				mainSite.stylesheets,
+				config.cssMode,
+				options.externalFetcher,
+				warnMain,
+			);
+			if (mainSite.foreignStylesheets.length > 0) {
+				warnMain(
+					`Stylesheets anderer Hosts auf der Hauptseite wurden ignoriert: ${mainSite.foreignStylesheets.join(", ")}.`,
+				);
+			}
+		}
+	}
 
 	const buildRoot = `${site.id}`;
 	const seriesSlugs = assignSlugs(
@@ -310,6 +337,12 @@ export async function buildSite(
 				continue;
 			}
 			collectEmbeds(raw, resolveNote, lookup, embedRefs, config.exportExternalAssets ? externalUrls : undefined);
+			const lookHere = mergeLook(config.look, parseArticleFrontmatter(raw, options.parseYaml).look);
+			for (const img of [lookHere.banner, lookHere.backgroundImage]) {
+				if (img) {
+					embedRefs.add(img);
+				}
+			}
 		}
 	}
 
@@ -365,6 +398,8 @@ export async function buildSite(
 				warn,
 				templateSet,
 				loadedSeries,
+				mainSite,
+				siteStyles,
 			});
 			await target.writeText(`${buildRoot}/${relOut}`, html);
 			await recordWrite(`${buildRoot}/${relOut}`);
@@ -393,6 +428,8 @@ export async function buildSite(
 			warn,
 			templateSet,
 			loadedSeries,
+			mainSite,
+			siteStyles,
 		});
 		await target.writeText(`${buildRoot}/${indexRel}`, indexHtml);
 		await recordWrite(`${buildRoot}/${indexRel}`);
@@ -413,6 +450,17 @@ export async function buildSite(
 	await target.ensureDir(buildRoot);
 	await target.writeText(`${buildRoot}/style.css`, templateSet.styleCss);
 	await recordWrite(`${buildRoot}/style.css`);
+
+	for (const f of siteStyles?.files ?? []) {
+		const dir = f.path.slice(0, f.path.lastIndexOf("/"));
+		await target.ensureDir(`${buildRoot}/${dir}`);
+		if (f.bytes) {
+			await target.writeBinary(`${buildRoot}/${f.path}`, f.bytes);
+		} else {
+			await target.writeText(`${buildRoot}/${f.path}`, f.text ?? "");
+		}
+		await recordWrite(`${buildRoot}/${f.path}`);
+	}
 
 	if (config.favicon) {
 		const favPath = `${site.sitePath}/${config.favicon.replace(/^\//, "")}`;
@@ -517,6 +565,8 @@ interface RenderNoteArgs {
 		seriesPath: string;
 		notes: LoadedNote[];
 	}>;
+	mainSite: MainSiteData | null;
+	siteStyles: SiteStylesResult | null;
 }
 
 async function renderNote(args: RenderNoteArgs): Promise<string> {
@@ -553,7 +603,7 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 		warn: warnHere,
 	});
 
-	const preprocessed = resolveWikilinksInSource(frontmatter.body, ctx);
+	const preprocessed = resolveWikilinksInSource(prepareImageSyntax(frontmatter.body), ctx);
 	const rendered = await renderer.render(preprocessed, notePath, warnHere);
 	let html = finalizeRenderedHtml(rendered, {
 		sourcePath: notePath,
@@ -587,11 +637,11 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 	}
 
 	const menu = buildMenu(config, args.loadedSeries, series, relPrefix);
+	const look = mergeLook(config.look, frontmatter.look);
 	const metaLine = config.includeMetaLine
-		? buildMetaLine(frontmatter.updated, frontmatter.body)
+		? buildMetaLine(frontmatter.updated, frontmatter.body, look.readingTime === true)
 		: "";
 	const prevNext = buildPrevNext(series, notePath, resolveNote, relPrefix, config);
-	const footer = buildLegalFooter(config.impressumUrl, config.datenschutzUrl);
 
 	const canonical = `${config.publicBaseUrl}${encodePath(relOut)}`;
 	const stylesheetHref = relPrefix ? `${relPrefix}/style.css` : "style.css";
@@ -602,7 +652,58 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 		: "";
 	const description = descriptionFrom(frontmatter.description, frontmatter.body);
 
-	return replaceTemplatePlaceholders(args.templateSet.templateHtml, {
+	// Banner and background images (vault files, exported like other images).
+	const imageUrl = (path: string | undefined, what: string): string | undefined => {
+		if (!path) {
+			return undefined;
+		}
+		const url = ctx.assetUrl(path);
+		if (!url) {
+			warnHere(`${what} "${path}" wurde im Vault nicht eindeutig gefunden oder konnte nicht exportiert werden.`);
+		}
+		return url ?? undefined;
+	};
+	const bannerUrl = imageUrl(look.banner, "Banner");
+	const backgroundUrl = imageUrl(look.backgroundImage, "Hintergrundbild");
+	const bannerHtml = (kind: "full" | "content"): string =>
+		bannerUrl && (look.bannerWidth ?? "full") === kind
+			? `<div class="aip-banner aip-banner--${kind}"><img src="${escapeAttr(bannerUrl)}" alt=""></div>`
+			: "";
+
+	const { mainSite, siteStyles } = args;
+	let templateHtml = args.templateSet.templateHtml;
+	let menuRaw = menu;
+	let metaRaw = metaLine;
+	let footerRaw = buildLegalFooter(config.impressumUrl, config.datenschutzUrl);
+	let styleHrefs: string[] = [];
+	if (mainSite) {
+		const adapted = adaptTemplateForMainSite(templateHtml);
+		templateHtml = adapted.html;
+		if (!adapted.wrapped) {
+			warnHere("Die Vorlage hat kein <main>-Element; der Inhalt bekommt keinen Hauptseiten-Wrapper (Breite kommt dann nur aus style.css).");
+		}
+		menuRaw = `${renderSiteHeader(mainSite, canonical)}<script>${SITE_MENU_SCRIPT}</script>${bannerHtml("full")}`;
+		metaRaw = `${bannerHtml("content")}${menu}${metaLine}`;
+		if (mainSite.footerHtml) {
+			footerRaw = mainSite.footerHtml;
+		}
+		const prefix = relPrefix ? `${relPrefix}/` : "";
+		styleHrefs = (siteStyles?.hrefs ?? []).map((h) => (siteStyles?.mode === "copy" ? `${prefix}${h}` : h));
+	} else {
+		menuRaw = `${menu}${bannerHtml("full")}`;
+		metaRaw = `${bannerHtml("content")}${metaLine}`;
+	}
+	const headExtra = buildHeadExtra({
+		styleHrefs,
+		mainSiteActive: mainSite !== null,
+		contentWidth: config.contentWidth,
+		backgroundColor: look.backgroundColor,
+		backgroundImageUrl: backgroundUrl,
+		hasBanner: bannerUrl !== undefined,
+		usesImageText: html.includes("aip-imgtext"),
+	});
+
+	let page = replaceTemplatePlaceholders(templateHtml, {
 		TITLE: { escaped: title },
 		DESCRIPTION: { escaped: description },
 		LANG: { escaped: config.language },
@@ -617,12 +718,18 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 		STYLESHEET_HREF: {
 			raw: `<link rel="stylesheet" href="${escapeAttr(stylesheetHref)}">`,
 		},
-		MENU: { raw: menu },
-		META_INFO: { raw: metaLine },
+		MENU: { raw: menuRaw },
+		META_INFO: { raw: metaRaw },
 		CONTENT: { raw: html },
 		PREV_NEXT: { raw: prevNext },
-		FOOTER: { raw: footer },
+		FOOTER: { raw: footerRaw },
 	});
+	const [withHead, inserted] = insertIntoHead(page, headExtra);
+	if (!inserted) {
+		warnHere("Die Vorlage hat kein </head>; Stylesheets und Gestaltung der Hauptseite konnten nicht eingefügt werden.");
+	}
+	page = withHead;
+	return page;
 }
 
 function buildMenu(

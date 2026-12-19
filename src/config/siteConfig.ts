@@ -28,7 +28,65 @@ export interface SiteConfig {
 	pdfEmbed: boolean;
 	/** Download external images and linked files (audio, video, documents) and export them (default: off). */
 	exportExternalAssets: boolean;
+	/** Main website (`hauptseite`): its menu, footer and stylesheets are taken over; empty = off. */
+	mainSiteUrl: string;
+	/** `css_modus`: link (default) the main site's stylesheets or copy them into the export. */
+	cssMode: "link" | "copy";
+	/** Optional `inhalt_breite` (e.g. "1000px"); empty = width comes from the main site's CSS / default template. */
+	contentWidth: string;
+	/** Defaults for the look of all pages (a page can override them). */
+	look: PageLook;
 	indexed: boolean;
+}
+
+/** Banner, background and reading time; every field is optional so pages can override site values. */
+export interface PageLook {
+	/** Vault path of the banner image. */
+	banner?: string;
+	bannerWidth?: "full" | "content";
+	backgroundColor?: string;
+	/** Vault path of the background image. */
+	backgroundImage?: string;
+	readingTime?: boolean;
+}
+
+const COLOR_RE = /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\))$/;
+const WIDTH_RE = /^\d+(\.\d+)?(px|rem|em|%|vw|ch)$/;
+
+export function parsePageLook(
+	data: Record<string, unknown>,
+	problems?: string[],
+): PageLook {
+	const look: PageLook = {};
+	const banner = str(data.banner);
+	if (banner) {
+		look.banner = banner;
+	}
+	const bw = str(data.banner_breite);
+	if (bw) {
+		const v = bw.toLowerCase();
+		if (v === "voll" || v === "inhalt") {
+			look.bannerWidth = v === "voll" ? "full" : "content";
+		} else {
+			problems?.push(`banner_breite "${bw}" ist ungültig (erlaubt: voll, inhalt)`);
+		}
+	}
+	const color = str(data.hintergrund_farbe);
+	if (color) {
+		if (COLOR_RE.test(color)) {
+			look.backgroundColor = color;
+		} else {
+			problems?.push(`hintergrund_farbe "${color}" ist keine gültige CSS-Farbe`);
+		}
+	}
+	const image = str(data.hintergrund_bild);
+	if (image) {
+		look.backgroundImage = image;
+	}
+	if (typeof data.lesezeit === "boolean") {
+		look.readingTime = data.lesezeit;
+	}
+	return look;
 }
 
 export interface LegalDefaults {
@@ -86,6 +144,26 @@ export function parseSiteConfig(
 		);
 	}
 
+	const lookProblems: string[] = [];
+	const look = parsePageLook(data, lookProblems);
+	const cssModeRaw = (str(data.css_modus) ?? "link").toLowerCase();
+	if (cssModeRaw !== "link" && cssModeRaw !== "kopie") {
+		lookProblems.push(`css_modus "${cssModeRaw}" ist ungültig (erlaubt: link, kopie)`);
+	}
+	const widthRaw = str(data.inhalt_breite) ?? "";
+	if (widthRaw && !WIDTH_RE.test(widthRaw)) {
+		lookProblems.push(`inhalt_breite "${widthRaw}" ist ungültig (Beispiele: 1000px, 60rem, 90%)`);
+	}
+	const mainSiteUrl = str(data.hauptseite) ?? "";
+	if (mainSiteUrl && !/^https?:\/\//i.test(mainSiteUrl)) {
+		lookProblems.push(`hauptseite "${mainSiteUrl}" muss mit http:// oder https:// beginnen`);
+	}
+	if (lookProblems.length > 0) {
+		throw new ValidationError(
+			`Ungültiges _site.md im Ordner "${folder}": ${lookProblems.join("; ")}.`,
+		);
+	}
+
 	const impressum = str(data.impressum_url) ?? "";
 	const datenschutz = str(data.datenschutz_url) ?? "";
 
@@ -111,6 +189,10 @@ export function parseSiteConfig(
 		pdfEmbed: bool(data.pdf_embed, false),
 		exportExternalAssets: bool(data.export_external_assets, false),
 		indexed: bool(data.indexed, true),
+		mainSiteUrl,
+		cssMode: cssModeRaw === "kopie" ? "copy" : "link",
+		contentWidth: widthRaw,
+		look,
 	};
 }
 
@@ -127,6 +209,8 @@ export interface ArticleFrontmatter {
 	expiresAt: string | undefined;
 	/** `legal_footer: false` switches the Impressum/Datenschutz footer off for this share only. */
 	legalFooter: boolean | undefined;
+	/** Banner, background and reading time of this page (override the site values). */
+	look: PageLook;
 	body: string;
 }
 
@@ -170,6 +254,7 @@ export function parseArticleFrontmatter(
 		snippetOnly: bool(data.snippet_only, false),
 		expiresAt,
 		legalFooter: typeof data.legal_footer === "boolean" ? data.legal_footer : undefined,
+		look: parsePageLook(data),
 		body,
 	};
 }

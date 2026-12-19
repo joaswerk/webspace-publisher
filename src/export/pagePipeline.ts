@@ -9,6 +9,7 @@ import {
 	stripObsidianChrome,
 	wrapTables,
 } from "../render/postprocess";
+import { transformImageTextCallouts } from "../render/imageText";
 import { sanitizeHtml } from "../security/htmlSanitizer";
 import { escapeAttr, escapeHtml, readingMinutes } from "../util/html";
 
@@ -167,6 +168,7 @@ export function finalizeRenderedHtml(
 		);
 	}
 	html = stripObsidianChrome(html);
+	html = transformImageTextCallouts(html);
 	html = wrapTables(html);
 	html = injectHeadingIds(html, sourcePath);
 
@@ -195,13 +197,19 @@ export function finalizeRenderedHtml(
 	);
 }
 
-export function buildMetaLine(updated: string | undefined, body: string): string {
+export function buildMetaLine(
+	updated: string | undefined,
+	body: string,
+	readingTime = false,
+): string {
 	const parts: string[] = [];
 	if (updated) {
 		parts.push(`Stand: ${escapeHtml(updated)}`);
 	}
-	parts.push(`ca. ${readingMinutes(body)} Min. Lesezeit`);
-	return `<p class="aip-meta">${parts.join(" · ")}</p>`;
+	if (readingTime) {
+		parts.push(`ca. ${readingMinutes(body)} Min. Lesezeit`);
+	}
+	return parts.length ? `<p class="aip-meta">${parts.join(" · ")}</p>` : "";
 }
 
 export function buildLegalFooter(impressumUrl: string, datenschutzUrl: string): string {

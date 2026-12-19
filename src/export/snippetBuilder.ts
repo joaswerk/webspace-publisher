@@ -2,6 +2,7 @@ import { assetUrlFor, buildAssetManifest, createAssetLookup } from "../assets/as
 import { parseArticleFrontmatter } from "../config/siteConfig";
 import { YamlParser } from "../config/frontmatter";
 import { ValidationError } from "../errors";
+import { prepareImageSyntax } from "../render/imageText";
 import { BuildWarning, resolveWikilinksInSource } from "../render/linkResolver";
 import { replaceTemplatePlaceholders } from "../render/placeholder";
 import { collectEmbeds, createPageContext, finalizeRenderedHtml, PageAssets } from "./pagePipeline";
@@ -133,7 +134,7 @@ export async function buildSnippet(
 		warn: warnHere,
 	});
 	const rendered = await renderer.render(
-		resolveWikilinksInSource(fm.body, ctx),
+		resolveWikilinksInSource(prepareImageSyntax(fm.body), ctx),
 		notePath,
 		warnHere,
 	);

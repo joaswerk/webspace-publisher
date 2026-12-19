@@ -713,6 +713,7 @@ interface ExportScope {
 			const { markdownFiles, allFiles } = this.listFiles();
 			const renderer: PageRenderer = new ObsidianPageRenderer(this.app);
 			const reports: BuildReport[] = [];
+			let cacheChanged = false;
 			for (const site of targets) {
 				if (onlySeriesPath && !site.series.some((s) => s.seriesPath === onlySeriesPath)) {
 					continue;
@@ -733,9 +734,19 @@ interface ExportScope {
 							legalDefaults: this.settings.defaultLegalUrls,
 							allowUnstrippableImages: this.settings.allowUnstrippableImages,
 							externalFetcher: this.externalFetcher(),
+							mainSiteCache: {
+								get: (url) => this.settings.mainSiteCache[url],
+								set: (url, data) => {
+									this.settings.mainSiteCache[url] = data;
+									cacheChanged = true;
+								},
+							},
 						},
 					),
 				);
+			}
+			if (cacheChanged) {
+				await this.saveSettings();
 			}
 			const combined: BuildReport = {
 				siteId: reports.map((r) => r.siteId).join(", ") || label,
@@ -1515,6 +1526,15 @@ indexed: true
 # true = externe Bilder/Dateien (https://…) werden heruntergeladen und mit exportiert.
 # Nur für Material, an dem du die Rechte hast.
 export_external_assets: false
+# Hauptwebsite: Menü, Footer und Stylesheets werden bei jedem Export von dort übernommen.
+# hauptseite: "https://www.example.com/"
+# css_modus: "link"        # link = Stylesheets der Hauptseite verlinken, kopie = mit Schriften in den Export kopieren
+# inhalt_breite: "1200px"  # optional; ohne Angabe gilt die Breite der Hauptseite
+# banner: "bilder/banner.jpg"
+# banner_breite: "voll"    # voll = ganze Browserbreite, inhalt = Inhaltsbreite
+# hintergrund_farbe: "#f7f3ec"
+# hintergrund_bild: "bilder/hintergrund.jpg"
+# lesezeit: false          # true = "ca. x Min. Lesezeit" anzeigen
 ---
 `;
 

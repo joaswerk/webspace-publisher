@@ -3,7 +3,7 @@
 Statischer HTML-Export ausdrücklich ausgewählter Vault-Inhalte nach dem Projektplan v5
 (`Projektplan_Obsidian_AllInkl_Publisher_v5.md`).
 
-## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.6.0)
+## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.7.0)
 
 ### Phase 1 (implementiert und getestet)
 
@@ -54,6 +54,26 @@ Verfügbar: Serie/Site in den Vault exportieren (`_WebPublish/_build/`), Share, 
 Bekannte Grenzen: Die Share-ID hängt am Notizpfad (Umbenennen = neuer Token); Wikilinks auf andere Notizen werden in Shares und Snippets zu Text; ob `.htaccess` auf dem Server wirkt, lässt sich erst beim Upload (Phase 3) prüfen; ein Share-Link ist bis dahin noch nicht erreichbar; Terminlisten/Event-Index fehlen.
 
 Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serververwaltung/Löschen.
+
+## Neu in 0.7.0 (Anschluss an die Hauptwebsite)
+
+Alles steht in `_site.md` (Site) bzw. im Frontmatter einer Notiz (Seite überschreibt Site):
+
+| Schlüssel | Wirkung |
+|---|---|
+| `hauptseite: "https://…"` | Hauptmenü (mit Untermenüs, mobil klappbar), Footer und Stylesheets der Hauptseite werden bei **jedem Export** gelesen und übernommen. Gleiche IDs/Klassen (`#tpl-header`, `#wbk-main-nav`, `#wbk-content .wbk-inner-content`, `#wbk-footer`): die Breite und das Aussehen kommen aus dem CSS der Hauptseite, nichts ist fest eingetragen. Aktive Seite bzw. aktiver Bereich (Pfad-Präfix) wird markiert. Nicht erreichbar → letzter gespeicherter Stand, sonst Export ohne Menü (jeweils mit Warnung im Bericht). |
+| `css_modus: "link"` (Standard) / `"kopie"` | link: Stylesheets der Hauptseite werden verlinkt (URLs samt `?v=` jedes Mal neu gelesen). kopie: CSS und Schriftdateien liegen im Export unter `site-css/` (Export braucht die Hauptseite nicht mehr). Stylesheets, die auf **fremde Hosts** verweisen (z. B. Google Fonts), werden nie übernommen. |
+| `inhalt_breite: "1000px"` | Optional: überschreibt die Breite der Hauptseite (`px`, `rem`, `em`, `%`, `vw`, `ch`). |
+| `banner: "pfad/bild.jpg"`, `banner_breite: "voll"` / `"inhalt"` | Banner direkt unter dem Menü (volle Browserbreite oder Inhaltsbreite). Bild liegt im Vault und wird wie andere Bilder exportiert. |
+| `hintergrund_farbe`, `hintergrund_bild` | Seitenhintergrund (Farbe und/oder Vault-Bild). |
+| `lesezeit: true` | Zeigt „ca. x Min. Lesezeit“. **Standard ist jetzt aus** (vorher immer an). |
+
+Im Text:
+
+- **Bild neben Text**: Callout `> [!bild-text]` (Bild links) bzw. `> [!bild-text|rechts]`. Das erste Bild steht in einer Spalte, der übrige Text in der anderen; mobil untereinander.
+- **Verlinktes Bild**: `![Alt](bild.png)[Linktext](https://ziel)` direkt hintereinander (ohne Leerzeichen/Zeilenumbruch) wird ein einziges verlinktes Bild; der Linktext wird zum Titel.
+
+Hinweise: Das Menü-JavaScript ist klein und steckt in jeder Seite; ohne JavaScript bleibt das Menü eine normale Linkliste. Die Serien-Navigation des Plugins steht unterhalb des Hauptmenüs im Inhaltsbereich. Das Aussehen des Hauptseiten-Menüs auf dem Handy hängt vom CSS der Hauptseite ab und muss mit der echten Seite geprüft werden.
 
 ## Neu in 0.6.0 (Phase 3 vervollständigt)
 

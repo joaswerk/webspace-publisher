@@ -1,5 +1,6 @@
 import { DEFAULT_LEGAL_URLS } from "./config/siteConfig";
 import type { ShareNaming } from "./share/shareManager";
+import type { MainSiteData } from "./site/mainSite";
 import { isPinnedHost, PinnedHost } from "./upload/hostKeys";
 
 export interface ShareTargetSettings {
@@ -52,6 +53,8 @@ export interface WebspacePublisherSettings {
 	snippetAssetBaseUrl: string;
 	/** Include a compact scoped <style> block in snippets. */
 	snippetIncludeStyle: boolean;
+	/** Last successfully read main website data per `hauptseite` URL (fallback when it is unreachable). */
+	mainSiteCache: Record<string, MainSiteData>;
 }
 
 export const DEFAULT_SETTINGS: WebspacePublisherSettings = {
@@ -73,6 +76,7 @@ export const DEFAULT_SETTINGS: WebspacePublisherSettings = {
 	legalFooterEnabled: true,
 	snippetAssetBaseUrl: "",
 	snippetIncludeStyle: true,
+	mainSiteCache: {},
 };
 
 /** Fresh deep copy of the defaults (never hand out the shared nested objects). */
@@ -82,6 +86,7 @@ export function defaultSettings(): WebspacePublisherSettings {
 		defaultLegalUrls: { ...DEFAULT_SETTINGS.defaultLegalUrls },
 		sftp: { ...DEFAULT_SETTINGS.sftp, pinnedHosts: {}, allowedRoots: [] },
 		shareTarget: { ...DEFAULT_SETTINGS.shareTarget },
+		mainSiteCache: {},
 	};
 }
 
@@ -104,6 +109,10 @@ export function mergeSettings(stored: unknown): WebspacePublisherSettings {
 		sftp: normalizeSftp({ ...base.sftp, ...(s.sftp ?? {}) }),
 		shareTarget: { ...base.shareTarget, ...(s.shareTarget ?? {}) },
 		shareNaming: s.shareNaming === "filename" ? "filename" : "token",
+		mainSiteCache:
+			s.mainSiteCache && typeof s.mainSiteCache === "object" && !Array.isArray(s.mainSiteCache)
+				? { ...s.mainSiteCache }
+				: {},
 	};
 }
 
