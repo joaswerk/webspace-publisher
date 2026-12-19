@@ -36,7 +36,8 @@ function nodePath(): typeof PathModule {
 import { canUseNodeFs } from "./util/platform";
 import { WebspacePublisherSettings, defaultSettings, mergeSettings } from "./settings";
 import { WebspacePublisherSettingTab } from "./ui/settingsTab";
-import { scanSites, SiteInfo } from "./discovery/siteScanner";
+import { anleitungText, applyPropertyBlock } from "./docs/propertyDocs";
+import { findMissingIndexPages, indexPageTemplate, scanSites, SiteInfo } from "./discovery/siteScanner";
 import {
 	buildSite,
 	BuildReport,
@@ -136,6 +137,16 @@ interface ExportScope {
 			id: "init-example-structure",
 			name: "Struktur/Beispielprojekt initialisieren",
 			callback: () => void this.initExampleStructure(),
+		});
+		this.addCommand({
+			id: "update-docs",
+			name: "Anleitung und Property-Beschreibungen aktualisieren",
+			callback: () => void this.updateDocs(),
+		});
+		this.addCommand({
+			id: "create-missing-index-pages",
+			name: "Fehlende Indexseiten anlegen",
+			callback: () => void this.createMissingIndexPages(true),
 		});
 		this.addCommand({
 			id: "export-current-series",
@@ -262,12 +273,92 @@ interface ExportScope {
 			}),
 		);
 
+		this.app.workspace.onLayoutReady(() => {
+			this.registerEvent(
+				this.app.vault.on("create", (file) => {
+					if (this.settings.autoCreateIndexPages && !this.creatingIndexPages && file.path.startsWith(`${WEB_PUBLISH_ROOT}/sites/`)) {
+						this.scheduleIndexPages();
+					}
+				}),
+			);
+		});
+
 		if (this.settings.shareExpiryCheckOnStart) {
 			this.app.workspace.onLayoutReady(() => void this.checkExpiredShares());
 		}
 	}
 
-	onunload(): void {}
+	onunload(): void {
+		if (this.indexTimer !== null) {
+			window.clearTimeout(this.indexTimer);
+		}
+	}
+
+	private creatingIndexPages = false;
+	private indexTimer: number | null = null;
+
+	/** Folders dragged in arrive file by file; wait until things settle, then create missing index pages. */
+	private scheduleIndexPages(): void {
+		if (this.indexTimer !== null) {
+			window.clearTimeout(this.indexTimer);
+		}
+		this.indexTimer = window.setTimeout(() => {
+			this.indexTimer = null;
+			void this.createMissingIndexPages(false);
+		}, 2500);
+	}
+
+	/**
+	 * Creates `index.md` (title from the folder name, overview: true, SERIES_LIST) in every
+	 * site folder with notes that has none. Only ever creates NEW files. With `confirm` the user
+	 * sees the list first (command); without it the result is shown as a notice.
+	 */
+	async createMissingIndexPages(confirm: boolean, onlyFolder?: string): Promise<string[]> {
+		const files = this.app.vault.getMarkdownFiles().map((f) => normalizeVaultPath(f.path));
+		let missing = findMissingIndexPages({ listMarkdownFiles: () => files });
+		if (onlyFolder) {
+			missing = missing.filter((m) => m.folderPath === onlyFolder);
+		}
+		if (missing.length === 0) {
+			if (confirm) {
+				new Notice("Alle Ordner mit Notizen haben schon eine index.md.");
+			}
+			return [];
+		}
+		if (confirm) {
+			const ok = await confirmDialog(
+				this.app,
+				"Fehlende Indexseiten anlegen",
+				["Für diese Ordner wird eine neue index.md angelegt (Übersichtsseite). Bestehende Dateien werden nicht verändert."],
+				"Anlegen",
+				missing.map((m) => m.indexPath),
+			);
+			if (!ok) {
+				return [];
+			}
+		}
+		const created: string[] = [];
+		this.creatingIndexPages = true;
+		try {
+			for (const m of missing) {
+				if (await this.app.vault.adapter.exists(m.indexPath)) {
+					continue;
+				}
+				await this.app.vault.create(m.indexPath, indexPageTemplate(m.name));
+				created.push(m.indexPath);
+			}
+		} catch (e) {
+			this.reportError("Indexseiten anlegen", e);
+		} finally {
+			window.setTimeout(() => {
+				this.creatingIndexPages = false;
+			}, 500);
+		}
+		if (created.length > 0) {
+			new Notice(`Indexseiten angelegt: ${created.length}\n${created.join("\n")}`, 8000);
+		}
+		return created;
+	}
 
 	private warnedMobileExportRoot = false;
 
@@ -315,6 +406,9 @@ interface ExportScope {
 			}
 			for (const series of site.series) {
 				if (series.seriesPath === path) {
+					if (!series.hasIndexFile) {
+						entries.push({ title: "Indexseite anlegen", icon: "file-plus", run: () => void this.createMissingIndexPages(false, path) });
+					}
 					entries.push({ title: "Serie exportieren", icon: "upload-cloud", run: () => void this.exportCurrentSeries(folderKey) });
 					entries.push({ title: "Site exportieren", icon: "upload-cloud", run: () => void this.exportCurrentSite(folderKey) });
 					if (canUseNodeFs()) {
@@ -679,10 +773,12 @@ interface ExportScope {
 		}
 		const sites = checking ? this.scanQuiet() : this.scan().sites;
 		for (const site of sites) {
-			for (const series of site.series) {
-				if (activePath.startsWith(`${series.seriesPath}/`)) {
-					return checking ? {} as ExportScope : { label: series.name, site, seriesPath: series.seriesPath };
-				}
+			// deepest folder that contains the note
+			const folder = [...site.series]
+				.filter((s) => activePath.startsWith(`${s.seriesPath}/`))
+				.sort((a, b) => b.seriesPath.length - a.seriesPath.length)[0];
+			if (folder) {
+				return checking ? {} as ExportScope : { label: folder.name, site, seriesPath: folder.seriesPath };
 			}
 		}
 		return null;
@@ -714,6 +810,9 @@ interface ExportScope {
 			const renderer: PageRenderer = new ObsidianPageRenderer(this.app);
 			const reports: BuildReport[] = [];
 			let cacheChanged = false;
+			const createdIndexPages = this.settings.autoCreateIndexPages
+				? await this.createMissingIndexPages(false)
+				: [];
 			for (const site of targets) {
 				if (onlySeriesPath && !site.series.some((s) => s.seriesPath === onlySeriesPath)) {
 					continue;
@@ -759,6 +858,7 @@ interface ExportScope {
 				series: reports.flatMap((r) => r.series),
 				templateHtmlOrigin: reports[0]?.templateHtmlOrigin ?? "-",
 				templateStyleOrigin: reports[0]?.templateStyleOrigin ?? "-",
+				createdIndexPages,
 			};
 			const reportPath = await this.saveReport(
 				(d) => formatSiteReport(combined, rootLabel, label, d),
@@ -1335,6 +1435,54 @@ interface ExportScope {
 		}
 	}
 
+	/** Refreshes Anleitung.md and the property block in every _site.md after the user confirmed the list. */
+	private async updateDocs(): Promise<void> {
+		try {
+			const io = new VaultIO(this.app.vault.adapter);
+			const changes: Array<{ path: string; content: string; label: string }> = [];
+			const guidePath = `${WEB_PUBLISH_ROOT}/Anleitung.md`;
+			const guide = anleitungText(this.manifest.version);
+			const oldGuide = (await io.exists(guidePath)) ? await io.readText(guidePath) : null;
+			if (oldGuide !== guide) {
+				changes.push({ path: guidePath, content: guide, label: `${guidePath} (${oldGuide === null ? "neu" : "wird ersetzt"})` });
+			}
+			const siteFiles = this.app.vault
+				.getMarkdownFiles()
+				.map((f) => normalizeVaultPath(f.path))
+				.filter((p) => /^_WebPublish\/sites\/[^/]+\/_site\.md$/.test(p));
+			for (const p of siteFiles) {
+				const raw = await io.readText(p);
+				if (raw === null) {
+					continue;
+				}
+				const next = applyPropertyBlock(raw);
+				if (next !== raw) {
+					changes.push({ path: p, content: next, label: `${p} (nur der Block zwischen den Markierungen)` });
+				}
+			}
+			if (changes.length === 0) {
+				new Notice("Anleitung und Property-Beschreibungen sind schon aktuell.");
+				return;
+			}
+			const ok = await confirmDialog(
+				this.app,
+				"Anleitung aktualisieren",
+				["Diese Dateien werden geschrieben. In _site.md ändert sich nur der Block zwischen den wsp:properties-Markierungen, alles andere bleibt."],
+				"Aktualisieren",
+				changes.map((c) => c.label),
+			);
+			if (!ok) {
+				return;
+			}
+			for (const c of changes) {
+				await io.writeText(c.path, c.content);
+			}
+			new Notice(`${changes.length} Datei(en) aktualisiert.`);
+		} catch (e) {
+			this.reportError("Anleitung aktualisieren", e);
+		}
+	}
+
 	private async initExampleStructure(): Promise<void> {
 		try {
 			const io = new VaultIO(this.app.vault.adapter);
@@ -1354,7 +1502,11 @@ interface ExportScope {
 			}
 			await io.ensureDir(`${WEB_PUBLISH_ROOT}/sites/beispiel/reihe-a`);
 			if (!(await io.exists(paths.siteConfig))) {
-				await io.writeText(paths.siteConfig, EXAMPLE_SITE_MD);
+				await io.writeText(paths.siteConfig, applyPropertyBlock(EXAMPLE_SITE_MD));
+			}
+			const guide = `${WEB_PUBLISH_ROOT}/Anleitung.md`;
+			if (!(await io.exists(guide))) {
+				await io.writeText(guide, anleitungText(this.manifest.version));
 			}
 			if (!(await io.exists(paths.seriesIndex))) {
 				await io.writeText(paths.seriesIndex, EXAMPLE_SERIES_INDEX);
@@ -1526,15 +1678,6 @@ indexed: true
 # true = externe Bilder/Dateien (https://…) werden heruntergeladen und mit exportiert.
 # Nur für Material, an dem du die Rechte hast.
 export_external_assets: false
-# Hauptwebsite: Menü, Footer und Stylesheets werden bei jedem Export von dort übernommen.
-# hauptseite: "https://www.example.com/"
-# css_modus: "link"        # link = Stylesheets der Hauptseite verlinken, kopie = mit Schriften in den Export kopieren
-# inhalt_breite: "1200px"  # optional; ohne Angabe gilt die Breite der Hauptseite
-# banner: "bilder/banner.jpg"
-# banner_breite: "voll"    # voll = ganze Browserbreite, inhalt = Inhaltsbreite
-# hintergrund_farbe: "#f7f3ec"
-# hintergrund_bild: "bilder/hintergrund.jpg"
-# lesezeit: false          # true = "ca. x Min. Lesezeit" anzeigen
 ---
 `;
 

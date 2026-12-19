@@ -134,7 +134,7 @@ const siteInfo = (): SiteInfo => ({
 	sitePath: BASE,
 	id: SITE,
 	siteConfigPath: `${BASE}/_site.md`,
-	series: [{ seriesPath: `${BASE}/s`, name: "s", indexPath: `${BASE}/s/index.md` }],
+	series: [{ seriesPath: `${BASE}/s`, name: "s", indexPath: `${BASE}/s/index.md`, hasIndexFile: true, parentPath: null }],
 });
 function vault(flag: boolean): MemIO {
 	const io = new MemIO();

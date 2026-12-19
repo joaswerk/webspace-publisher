@@ -35,6 +35,7 @@ export function formatSiteReport(report: BuildReport, target: string, label: str
 		`- Ziel: ${target}\n` +
 		`- ${report.written.length} Datei(en) geschrieben, ${report.warnings.length} Warnung(en)\n` +
 		list(`Warnungen (${report.warnings.length})`, report.warnings.map((w) => `${w.sourcePath}: ${w.message}`)) +
+		list("Neu angelegte Indexseiten (nur neue Dateien, nichts überschrieben)", report.createdIndexPages ?? []) +
 		list("Ausgeschlossene Entwürfe (draft: true)", report.excludedDrafts) +
 		list("Nur für Snippets (snippet_only: true)", report.excludedSnippetOnly) +
 		list(

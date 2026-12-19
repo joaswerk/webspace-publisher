@@ -14,7 +14,7 @@ const series = (): SiteInfo => ({
 		{
 			seriesPath: `${BASE}/reihe-a`,
 			name: "reihe-a",
-			indexPath: `${BASE}/reihe-a/index.md`,
+			indexPath: `${BASE}/reihe-a/index.md`, hasIndexFile: true, parentPath: null,
 		},
 	],
 });
@@ -214,7 +214,7 @@ function twoSeriesSetup(): { io: MemIO; site: SiteInfo } {
 	site.series.push({
 		seriesPath: `${BASE}/reihe-b`,
 		name: "reihe-b",
-		indexPath: `${BASE}/reihe-b/index.md`,
+		indexPath: `${BASE}/reihe-b/index.md`, hasIndexFile: true, parentPath: null,
 	});
 	return { io, site };
 }

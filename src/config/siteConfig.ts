@@ -28,15 +28,32 @@ export interface SiteConfig {
 	pdfEmbed: boolean;
 	/** Download external images and linked files (audio, video, documents) and export them (default: off). */
 	exportExternalAssets: boolean;
-	/** Main website (`hauptseite`): its menu, footer and stylesheets are taken over; empty = off. */
+	/** Main website (`main_site`): its menu, footer and stylesheets are taken over; empty = off. */
 	mainSiteUrl: string;
-	/** `css_modus`: link (default) the main site's stylesheets or copy them into the export. */
+	/** `css_mode`: link (default) the main site's stylesheets or copy them into the export. */
 	cssMode: "link" | "copy";
-	/** Optional `inhalt_breite` (e.g. "1000px"); empty = width comes from the main site's CSS / default template. */
+	/** Optional `content_width` (e.g. "1000px"); empty = width comes from the main site's CSS / default template. */
 	contentWidth: string;
 	/** Defaults for the look of all pages (a page can override them). */
 	look: PageLook;
+	/** Folder navigation: bar under the main menu (default), sidebar, or none. Folder index pages can override it. */
+	navLayout: NavLayout;
 	indexed: boolean;
+}
+
+export type NavLayout = "bar" | "sidebar" | "none";
+
+function parseNavLayout(raw: unknown, problems?: string[]): NavLayout | undefined {
+	const v = str(raw);
+	if (!v) {
+		return undefined;
+	}
+	const l = v.toLowerCase();
+	if (l === "bar" || l === "sidebar" || l === "none") {
+		return l;
+	}
+	problems?.push(`nav_layout "${v}" ist ungültig (erlaubt: bar, sidebar, none)`);
+	return undefined;
 }
 
 /** Banner, background and reading time; every field is optional so pages can override site values. */
@@ -62,29 +79,29 @@ export function parsePageLook(
 	if (banner) {
 		look.banner = banner;
 	}
-	const bw = str(data.banner_breite);
+	const bw = str(data.banner_width);
 	if (bw) {
 		const v = bw.toLowerCase();
-		if (v === "voll" || v === "inhalt") {
-			look.bannerWidth = v === "voll" ? "full" : "content";
+		if (v === "full" || v === "content") {
+			look.bannerWidth = v;
 		} else {
-			problems?.push(`banner_breite "${bw}" ist ungültig (erlaubt: voll, inhalt)`);
+			problems?.push(`banner_width "${bw}" ist ungültig (erlaubt: full, content)`);
 		}
 	}
-	const color = str(data.hintergrund_farbe);
+	const color = str(data.background_color);
 	if (color) {
 		if (COLOR_RE.test(color)) {
 			look.backgroundColor = color;
 		} else {
-			problems?.push(`hintergrund_farbe "${color}" ist keine gültige CSS-Farbe`);
+			problems?.push(`background_color "${color}" ist keine gültige CSS-Farbe`);
 		}
 	}
-	const image = str(data.hintergrund_bild);
+	const image = str(data.background_image);
 	if (image) {
 		look.backgroundImage = image;
 	}
-	if (typeof data.lesezeit === "boolean") {
-		look.readingTime = data.lesezeit;
+	if (typeof data.reading_time === "boolean") {
+		look.readingTime = data.reading_time;
 	}
 	return look;
 }
@@ -146,17 +163,18 @@ export function parseSiteConfig(
 
 	const lookProblems: string[] = [];
 	const look = parsePageLook(data, lookProblems);
-	const cssModeRaw = (str(data.css_modus) ?? "link").toLowerCase();
-	if (cssModeRaw !== "link" && cssModeRaw !== "kopie") {
-		lookProblems.push(`css_modus "${cssModeRaw}" ist ungültig (erlaubt: link, kopie)`);
+	const cssModeRaw = (str(data.css_mode) ?? "link").toLowerCase();
+	if (cssModeRaw !== "link" && cssModeRaw !== "copy") {
+		lookProblems.push(`css_mode "${cssModeRaw}" ist ungültig (erlaubt: link, copy)`);
 	}
-	const widthRaw = str(data.inhalt_breite) ?? "";
+	const navLayout = parseNavLayout(data.nav_layout, lookProblems) ?? "bar";
+	const widthRaw = str(data.content_width) ?? "";
 	if (widthRaw && !WIDTH_RE.test(widthRaw)) {
-		lookProblems.push(`inhalt_breite "${widthRaw}" ist ungültig (Beispiele: 1000px, 60rem, 90%)`);
+		lookProblems.push(`content_width "${widthRaw}" ist ungültig (Beispiele: 1000px, 60rem, 90%)`);
 	}
-	const mainSiteUrl = str(data.hauptseite) ?? "";
+	const mainSiteUrl = str(data.main_site) ?? "";
 	if (mainSiteUrl && !/^https?:\/\//i.test(mainSiteUrl)) {
-		lookProblems.push(`hauptseite "${mainSiteUrl}" muss mit http:// oder https:// beginnen`);
+		lookProblems.push(`main_site "${mainSiteUrl}" muss mit http:// oder https:// beginnen`);
 	}
 	if (lookProblems.length > 0) {
 		throw new ValidationError(
@@ -190,9 +208,10 @@ export function parseSiteConfig(
 		exportExternalAssets: bool(data.export_external_assets, false),
 		indexed: bool(data.indexed, true),
 		mainSiteUrl,
-		cssMode: cssModeRaw === "kopie" ? "copy" : "link",
+		cssMode: cssModeRaw === "copy" ? "copy" : "link",
 		contentWidth: widthRaw,
 		look,
+		navLayout,
 	};
 }
 
@@ -211,6 +230,10 @@ export interface ArticleFrontmatter {
 	legalFooter: boolean | undefined;
 	/** Banner, background and reading time of this page (override the site values). */
 	look: PageLook;
+	/** Folder index pages: false = no overview page, the folder only appears as a menu heading. Default true. */
+	overview: boolean;
+	/** Folder index pages: navigation layout for this folder and everything below (inherited). */
+	navLayout: NavLayout | undefined;
 	body: string;
 }
 
@@ -255,6 +278,8 @@ export function parseArticleFrontmatter(
 		expiresAt,
 		legalFooter: typeof data.legal_footer === "boolean" ? data.legal_footer : undefined,
 		look: parsePageLook(data),
+		overview: bool(data.overview, true),
+		navLayout: parseNavLayout(data.nav_layout),
 		body,
 	};
 }

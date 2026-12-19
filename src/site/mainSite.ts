@@ -10,7 +10,7 @@ import {
 } from "../util/htmlTree";
 
 /**
- * Data taken over from the main website (`hauptseite` in `_site.md`): the main
+ * Data taken over from the main website (`main_site` in `_site.md`): the main
  * menu (with submenus), the footer and the stylesheet addresses. Everything is
  * read at each export; the last successful result is cached so that an export
  * still works when the main site is unreachable.
@@ -188,7 +188,7 @@ export async function loadMainSite(
 	warn: (message: string) => void,
 ): Promise<MainSiteData | null> {
 	if (!isValidMainSiteUrl(url)) {
-		warn(`hauptseite "${url}" ist keine gültige http(s)-Adresse; Export ohne Hauptseiten-Menü.`);
+		warn(`main_site "${url}" ist keine gültige http(s)-Adresse; Export ohne Hauptseiten-Menü.`);
 		return null;
 	}
 	let failure = "kein Downloader verfügbar";

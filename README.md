@@ -3,7 +3,7 @@
 Statischer HTML-Export ausdrücklich ausgewählter Vault-Inhalte nach dem Projektplan v5
 (`Projektplan_Obsidian_AllInkl_Publisher_v5.md`).
 
-## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.7.0)
+## Stand: Phase 1 + 2 — Lokaler Export, Shares, Snippets (Version 0.8.0)
 
 ### Phase 1 (implementiert und getestet)
 
@@ -55,18 +55,27 @@ Bekannte Grenzen: Die Share-ID hängt am Notizpfad (Umbenennen = neuer Token); W
 
 Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serververwaltung/Löschen.
 
+## Neu in 0.8.0 (Ordnerbaum, Indexseiten, Anleitung)
+
+- **Ordnerbaum statt `index.md`-Pflicht:** Jeder Ordner mit Notizen unter `_WebPublish/sites/<site>/` gehört zur Site, beliebig tief verschachtelt. Ausgabepfade folgen dem Baum (`reihe-a/unter/seite.html`). Ordner mit `%` am Anfang und der Ordner `template/` werden nie exportiert; ebenso Notizen mit `draft: true`.
+- **Navigation aus dem Ordnerbaum:** Ordner = Menüpunkt, Unterordner = Untermenü (Leiste unter dem Hauptmenü, mobil einklappbar, ohne JavaScript bleibt sie offen). Mit `nav_layout: "sidebar"` als Seitenleiste, mit `"none"` ohne. `nav_layout` steht in `_site.md` (Standard `bar`) und kann in der `index.md` eines Ordners überschrieben werden (gilt für den Ordner und alles darunter). Das Hauptmenü kommt weiter von `main_site`.
+- **Übersichtsseiten:** Jeder Ordner bekommt eine (Liste der Artikel und Unterordner über `SERIES_LIST`). `overview: false` in der `index.md` schaltet sie ab; der Ordner erscheint dann im Menü nur als Überschrift.
+- **Indexseiten automatisch anlegen:** beim Hineinziehen eines Ordners und vor jedem Export (Einstellung „Indexseiten automatisch anlegen“), per Rechtsklick „Indexseite anlegen“ und per Befehl „Fehlende Indexseiten anlegen“ (mit Liste zur Bestätigung). Es werden nur neue Dateien angelegt, nie bestehende geändert; angelegte Dateien stehen im Exportbericht. Ordner ohne Notizen bekommen keine.
+- **Anleitung:** `_WebPublish/Anleitung.md` (Abläufe und alle Properties) und ein Property-Block in jeder `_site.md` zwischen `wsp:properties`-Markierungen. Befehl „Anleitung und Property-Beschreibungen aktualisieren“ zeigt vorher die Liste und schreibt nur nach Bestätigung; in `_site.md` ändert sich nur der Block.
+- **Umbenannt (ohne Alias, 0.7.0 war nur kurz verfügbar):** `hauptseite`→`main_site`, `css_modus`→`css_mode` (`kopie`→`copy`), `inhalt_breite`→`content_width`, `banner_breite`→`banner_width` (`voll`/`inhalt`→`full`/`content`), `hintergrund_farbe`→`background_color`, `hintergrund_bild`→`background_image`, `lesezeit`→`reading_time`. Alte Namen werden ignoriert, bitte in den `_site.md` und Notizen ersetzen.
+
 ## Neu in 0.7.0 (Anschluss an die Hauptwebsite)
 
 Alles steht in `_site.md` (Site) bzw. im Frontmatter einer Notiz (Seite überschreibt Site):
 
 | Schlüssel | Wirkung |
 |---|---|
-| `hauptseite: "https://…"` | Hauptmenü (mit Untermenüs, mobil klappbar), Footer und Stylesheets der Hauptseite werden bei **jedem Export** gelesen und übernommen. Gleiche IDs/Klassen (`#tpl-header`, `#wbk-main-nav`, `#wbk-content .wbk-inner-content`, `#wbk-footer`): die Breite und das Aussehen kommen aus dem CSS der Hauptseite, nichts ist fest eingetragen. Aktive Seite bzw. aktiver Bereich (Pfad-Präfix) wird markiert. Nicht erreichbar → letzter gespeicherter Stand, sonst Export ohne Menü (jeweils mit Warnung im Bericht). |
-| `css_modus: "link"` (Standard) / `"kopie"` | link: Stylesheets der Hauptseite werden verlinkt (URLs samt `?v=` jedes Mal neu gelesen). kopie: CSS und Schriftdateien liegen im Export unter `site-css/` (Export braucht die Hauptseite nicht mehr). Stylesheets, die auf **fremde Hosts** verweisen (z. B. Google Fonts), werden nie übernommen. |
-| `inhalt_breite: "1000px"` | Optional: überschreibt die Breite der Hauptseite (`px`, `rem`, `em`, `%`, `vw`, `ch`). |
-| `banner: "pfad/bild.jpg"`, `banner_breite: "voll"` / `"inhalt"` | Banner direkt unter dem Menü (volle Browserbreite oder Inhaltsbreite). Bild liegt im Vault und wird wie andere Bilder exportiert. |
-| `hintergrund_farbe`, `hintergrund_bild` | Seitenhintergrund (Farbe und/oder Vault-Bild). |
-| `lesezeit: true` | Zeigt „ca. x Min. Lesezeit“. **Standard ist jetzt aus** (vorher immer an). |
+| `main_site: "https://…"` | Hauptmenü (mit Untermenüs, mobil klappbar), Footer und Stylesheets der Hauptseite werden bei **jedem Export** gelesen und übernommen. Gleiche IDs/Klassen (`#tpl-header`, `#wbk-main-nav`, `#wbk-content .wbk-inner-content`, `#wbk-footer`): die Breite und das Aussehen kommen aus dem CSS der Hauptseite, nichts ist fest eingetragen. Aktive Seite bzw. aktiver Bereich (Pfad-Präfix) wird markiert. Nicht erreichbar → letzter gespeicherter Stand, sonst Export ohne Menü (jeweils mit Warnung im Bericht). |
+| `css_mode: "link"` (Standard) / `"copy"` | link: Stylesheets der Hauptseite werden verlinkt (URLs samt `?v=` jedes Mal neu gelesen). kopie: CSS und Schriftdateien liegen im Export unter `site-css/` (Export braucht die Hauptseite nicht mehr). Stylesheets, die auf **fremde Hosts** verweisen (z. B. Google Fonts), werden nie übernommen. |
+| `content_width: "1000px"` | Optional: überschreibt die Breite der Hauptseite (`px`, `rem`, `em`, `%`, `vw`, `ch`). |
+| `banner: "pfad/bild.jpg"`, `banner_width: "full"` / `"content"` | Banner direkt unter dem Menü (volle Browserbreite oder Inhaltsbreite). Bild liegt im Vault und wird wie andere Bilder exportiert. |
+| `background_color`, `background_image` | Seitenhintergrund (Farbe und/oder Vault-Bild). |
+| `reading_time: true` | Zeigt „ca. x Min. Lesezeit“. **Standard ist jetzt aus** (vorher immer an). |
 
 Im Text:
 

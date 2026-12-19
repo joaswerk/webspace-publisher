@@ -11,7 +11,7 @@ const site = (): SiteInfo => ({
 	sitePath: BASE,
 	id: "s",
 	siteConfigPath: `${BASE}/_site.md`,
-	series: [{ seriesPath: `${BASE}/r`, name: "r", indexPath: `${BASE}/r/index.md` }],
+	series: [{ seriesPath: `${BASE}/r`, name: "r", indexPath: `${BASE}/r/index.md`, hasIndexFile: true, parentPath: null }],
 });
 const TEMPLATE =
 	'<html lang="{{LANG}}"><head><title>{{TITLE}}</title>{{STYLESHEET_HREF}}</head><body><header class="aip-header">{{MENU}}</header><main class="aip-main"><article>{{META_INFO}}{{CONTENT}}{{PREV_NEXT}}</article></main>{{FOOTER}}</body></html>';
@@ -64,7 +64,7 @@ const FILES = {
 };
 
 test("Hauptseite: Seite hat Menü, Footer, Stylesheets, Wrapper und Skript", async () => {
-	const { out, report } = await run(vault('hauptseite: "https://haupt.example/"\n'), { externalFetcher: fetcher(FILES) });
+	const { out, report } = await run(vault('main_site: "https://haupt.example/"\n'), { externalFetcher: fetcher(FILES) });
 	const page = out.text("s/r/a.html");
 	assert.match(page, /<header id="tpl-header">/);
 	assert.doesNotMatch(page, /<header class="aip-header">/);
@@ -84,7 +84,7 @@ test("Hauptseite: Seite hat Menü, Footer, Stylesheets, Wrapper und Skript", asy
 });
 
 test("Hauptseite: Unterordner-Seite verlinkt style.css relativ, Kopie-Modus schreibt site-css", async () => {
-	const { out, report } = await run(vault('hauptseite: "https://haupt.example/"\ncss_modus: "kopie"\n'), { externalFetcher: fetcher(FILES) });
+	const { out, report } = await run(vault('main_site: "https://haupt.example/"\ncss_mode: "copy"\n'), { externalFetcher: fetcher(FILES) });
 	const page = out.text("s/r/a.html");
 	assert.match(page, /<link rel="stylesheet" href="\.\.\/site-css\/font\.css">/);
 	assert.ok(out.files.has("s/site-css/font.css"));
@@ -94,17 +94,17 @@ test("Hauptseite: Unterordner-Seite verlinkt style.css relativ, Kopie-Modus schr
 });
 
 test("Hauptseite nicht erreichbar: Cache oder Export ohne Menü mit Warnung", async () => {
-	const none = await run(vault('hauptseite: "https://haupt.example/"\n'), { externalFetcher: fetcher({}) });
+	const none = await run(vault('main_site: "https://haupt.example/"\n'), { externalFetcher: fetcher({}) });
 	assert.match(none.out.text("s/r/a.html"), /aip-header/);
 	assert.ok(none.report.warnings.some((w) => /ohne Hauptseiten-Menü/.test(w.message)));
 
 	let cached: MainSiteData | undefined;
-	await run(vault('hauptseite: "https://haupt.example/"\n'), {
+	await run(vault('main_site: "https://haupt.example/"\n'), {
 		externalFetcher: fetcher(FILES),
 		mainSiteCache: { get: () => cached, set: (_u: string, d: MainSiteData) => void (cached = d) },
 	});
 	assert.ok(cached);
-	const fallback = await run(vault('hauptseite: "https://haupt.example/"\n'), {
+	const fallback = await run(vault('main_site: "https://haupt.example/"\n'), {
 		externalFetcher: fetcher({}),
 		mainSiteCache: { get: () => cached, set: () => undefined },
 	});
@@ -112,34 +112,35 @@ test("Hauptseite nicht erreichbar: Cache oder Export ohne Menü mit Warnung", as
 	assert.ok(fallback.report.warnings.some((w) => /Zwischenspeicher/.test(w.message)));
 });
 
-test("ohne hauptseite: unverändert, Lesezeit aus, keine Skripte", async () => {
+test("ohne main_site: unverändert, Lesezeit aus, nur das kleine Navigations-Skript", async () => {
 	const { out } = await run(vault(""));
 	const page = out.text("s/r/a.html");
 	assert.match(page, /<header class="aip-header"><nav class="aip-menu">/);
-	assert.doesNotMatch(page, /<script|Lesezeit|wbk-content/);
+	assert.doesNotMatch(page, /Lesezeit|wbk-content/);
+	assert.equal((page.match(/<script/g) ?? []).length, 1, "nur das Navigations-Skript");
 });
 
 test("Lesezeit per Seite und Site, Seite überschreibt Site", async () => {
-	const siteOn = await run(vault("lesezeit: true\n"));
+	const siteOn = await run(vault("reading_time: true\n"));
 	assert.match(siteOn.out.text("s/r/a.html"), /Min\. Lesezeit/);
-	const pageOff = await run(vault("lesezeit: true\n", "lesezeit: false\n"));
+	const pageOff = await run(vault("reading_time: true\n", "reading_time: false\n"));
 	assert.doesNotMatch(pageOff.out.text("s/r/a.html"), /Lesezeit/);
-	const pageOn = await run(vault("", "lesezeit: true\n"));
+	const pageOn = await run(vault("", "reading_time: true\n"));
 	assert.match(pageOn.out.text("s/r/a.html"), /Min\. Lesezeit/);
 });
 
 test("Banner (voll/inhalt), Hintergrund und Breite", async () => {
-	const full = await run(vault('banner: "img/banner.png"\nhintergrund_farbe: "#eef"\nhintergrund_bild: "img/bg.png"\ninhalt_breite: "1000px"\n'));
+	const full = await run(vault('banner: "img/banner.png"\nbackground_color: "#eef"\nbackground_image: "img/bg.png"\ncontent_width: "1000px"\n'));
 	const p = full.out.text("s/r/a.html");
 	assert.match(p, /<div class="aip-banner aip-banner--full"><img src="\.\.\/assets\/banner\.[0-9a-f]{8}\.png"/);
 	assert.match(p, /body\{background-color:#eef;background-image:url\("\.\.\/assets\/bg\.[0-9a-f]{8}\.png"\)/);
 	assert.match(p, /--aip-max-width:1000px/);
 	assert.ok(full.report.assets.some((a) => /banner\.png/.test(a.source)) && full.report.assets.some((a) => /bg\.png/.test(a.source)));
 
-	const content = await run(vault('banner: "img/banner.png"\nbanner_breite: "inhalt"\n'));
+	const content = await run(vault('banner: "img/banner.png"\nbanner_width: "content"\n'));
 	assert.match(content.out.text("s/r/a.html"), /<article><div class="aip-banner aip-banner--content">/);
 
-	const pageLevel = await run(vault('banner: "img/banner.png"\n', 'banner: "img/bg.png"\nhintergrund_farbe: "red"\n'));
+	const pageLevel = await run(vault('banner: "img/banner.png"\n', 'banner: "img/bg.png"\nbackground_color: "red"\n'));
 	assert.match(pageLevel.out.text("s/r/a.html"), /assets\/bg\.[0-9a-f]{8}\.png"/);
 	assert.match(pageLevel.out.text("s/r/a.html"), /body\{background-color:red\}/);
 

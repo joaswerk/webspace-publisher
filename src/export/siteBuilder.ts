@@ -14,7 +14,7 @@ import {
 } from "../config/siteConfig";
 import { downloadExternalAssets, ExternalFetcher, withExternalAssets } from "../assets/externalAssets";
 import { YamlParser } from "../config/frontmatter";
-import { SiteInfo } from "../discovery/siteScanner";
+import { prettifyFolderName, SiteInfo } from "../discovery/siteScanner";
 import { CollisionError } from "../errors";
 import { assignSlugs, slugify } from "../slug";
 import {
@@ -24,11 +24,12 @@ import {
 	resolveWikilinksInSource,
 } from "../render/linkResolver";
 import { replaceTemplatePlaceholders } from "../render/placeholder";
-import { replaceSeriesList } from "../render/postprocess";
+import { replaceSeriesList, SeriesListEntry } from "../render/postprocess";
 import { resolveTemplate, TemplateReader } from "../templates/templateResolver";
 import { escapeAttr, escapeHtml } from "../util/html";
 import { prepareImageSyntax } from "../render/imageText";
 import { loadMainSite, MainSiteCache, MainSiteData, renderSiteHeader, SITE_MENU_SCRIPT } from "../site/mainSite";
+import { buildFolderNav, childFolders, compareOrder, effectiveNavLayout, LoadedFolderRef } from "../site/folderNav";
 import { adaptTemplateForMainSite, buildHeadExtra, insertIntoHead, mergeLook } from "../site/pageChrome";
 import { prepareSiteStyles, SiteStylesResult } from "../site/siteStyles";
 import {
@@ -73,7 +74,7 @@ export interface BuildOptions {
 	allowUnstrippableImages?: boolean;
 	/** Downloader for `export_external_assets: true`; absent = original URLs stay. */
 	externalFetcher?: ExternalFetcher;
-	/** Cache for the main website data (`hauptseite`); last good result is used when it is unreachable. */
+	/** Cache for the main website data (`main_site`); last good result is used when it is unreachable. */
 	mainSiteCache?: MainSiteCache;
 }
 
@@ -93,6 +94,8 @@ export interface BuildReport {
 	externalAssets: Array<{ url: string; file: string }>;
 	assets: Array<{ source: string; target: string }>;
 	series: Array<{ name: string; articles: Array<{ title: string; file: string }> }>;
+	/** Index pages the plugin created in the vault before this export (set by the caller). */
+	createdIndexPages?: string[];
 	templateHtmlOrigin: string;
 	templateStyleOrigin: string;
 }
@@ -117,6 +120,12 @@ interface LoadedNote {
 	baseName: string;
 	frontmatter: ArticleFrontmatter;
 	isIndex: boolean;
+}
+
+interface LoadedFolder extends LoadedFolderRef {
+	notes: LoadedNote[];
+	indexFm: ArticleFrontmatter;
+	indexRaw: string;
 }
 
 export async function buildSite(
@@ -151,7 +160,7 @@ export async function buildSite(
 
 	let lookup: AssetLookup = createAssetLookup({ listAllFiles: () => allFiles });
 
-	// Main website (hauptseite): menu, footer, stylesheets - read at every export.
+	// Main website (main_site): menu, footer, stylesheets - read at every export.
 	let mainSite: MainSiteData | null = null;
 	let siteStyles: SiteStylesResult | null = null;
 	if (config.mainSiteUrl) {
@@ -173,20 +182,37 @@ export async function buildSite(
 	}
 
 	const buildRoot = `${site.id}`;
-	const seriesSlugs = assignSlugs(
-		site.series.map((s) => ({ key: s.seriesPath, label: s.name })),
-	);
+	// Folder slugs are unique among siblings; a nested folder's output path is
+	// "<parent slug>/<own slug>".
+	const folderSlugs = new Map<string, string>();
+	const parentKeys = [...new Set(site.series.map((s) => s.parentPath))];
+	for (const parent of parentKeys) {
+		const siblings = site.series.filter((s) => s.parentPath === parent);
+		try {
+			for (const [key, slug] of assignSlugs(siblings.map((s) => ({ key: s.seriesPath, label: s.name })))) {
+				folderSlugs.set(key, slug);
+			}
+		} catch (e) {
+			if (e instanceof CollisionError) {
+				throw new CollisionError(
+					`Ordner "${parent ?? site.sitePath}": ${e.message}`,
+				);
+			}
+			throw e;
+		}
+	}
+	const fullSlugs = new Map<string, string>();
+	for (const folder of [...site.series].sort((a, b) => a.seriesPath.split("/").length - b.seriesPath.split("/").length)) {
+		const own = folderSlugs.get(folder.seriesPath) as string;
+		const parentSlug = folder.parentPath ? fullSlugs.get(folder.parentPath) : undefined;
+		fullSlugs.set(folder.seriesPath, parentSlug ? `${parentSlug}/${own}` : own);
+	}
 
-	const loadedSeries: Array<{
-		name: string;
-		slug: string;
-		seriesPath: string;
-		notes: LoadedNote[];
-	}> = [];
+	const loadedSeries: LoadedFolder[] = [];
 	const snippetOnly: string[] = [];
 
 	for (const series of site.series) {
-		const seriesSlug = seriesSlugs.get(series.seriesPath) as string;
+		const seriesSlug = fullSlugs.get(series.seriesPath) as string;
 		const notes: LoadedNote[] = [];
 		for (const file of markdownFiles) {
 			if (!file.startsWith(`${series.seriesPath}/`) || file === series.indexPath) {
@@ -217,29 +243,30 @@ export async function buildSite(
 				isIndex: false,
 			});
 		}
-		const indexRaw = await source.readText(series.indexPath);
+		// A missing index.md is a generated overview page (SERIES_LIST only).
+		const indexRaw = series.hasIndexFile
+			? await source.readText(series.indexPath)
+			: `---\ntitle: "${prettifyFolderName(series.name).replace(/"/g, "'")}"\n---\n\nSERIES_LIST\n`;
 		if (indexRaw === null) {
-			throw new Error(`index.md der Serie fehlt: "${series.indexPath}".`);
+			throw new Error(`index.md des Ordners konnte nicht gelesen werden: "${series.indexPath}".`);
 		}
-		notes.sort((a, b) => {
-			const oa = a.frontmatter.order;
-			const ob = b.frontmatter.order;
-			if (oa !== undefined && ob !== undefined && oa !== ob) {
-				return oa - ob;
-			}
-			if (oa !== undefined) {
-				return -1;
-			}
-			if (ob !== undefined) {
-				return 1;
-			}
-			return a.fileName.localeCompare(b.fileName, "de");
-		});
+		const indexFm = parseArticleFrontmatter(indexRaw, options.parseYaml);
+		notes.sort((a, b) =>
+			compareOrder(a.frontmatter.order, b.frontmatter.order, a.fileName, b.fileName),
+		);
 		loadedSeries.push({
 			name: series.name,
 			slug: seriesSlug,
 			seriesPath: series.seriesPath,
+			parentPath: series.parentPath,
+			relPath: series.seriesPath.slice(site.sitePath.length + 1),
+			title: indexFm.title || series.name,
+			order: indexFm.order,
+			hasPage: indexFm.overview,
+			navLayout: indexFm.navLayout,
 			notes,
+			indexFm,
+			indexRaw,
 		});
 	}
 
@@ -275,14 +302,16 @@ export async function buildSite(
 	const noteTargets = new Map<string, NoteTarget>();
 	const byBase = new Map<string, NoteTarget[]>();
 	for (const s of loadedSeries) {
-		const indexOut = `${s.slug}/index.html`;
-		const indexTarget: NoteTarget = {
-			path: `${s.seriesPath}/index.md`,
-			title: s.name,
-			outputFile: indexOut,
-		};
-		noteTargets.set(indexTarget.path, indexTarget);
-		pushTarget(byBase, s.name, indexTarget);
+		if (s.hasPage) {
+			const indexOut = `${s.slug}/index.html`;
+			const indexTarget: NoteTarget = {
+				path: `${s.seriesPath}/index.md`,
+				title: s.name,
+				outputFile: indexOut,
+			};
+			noteTargets.set(indexTarget.path, indexTarget);
+			pushTarget(byBase, s.name, indexTarget);
+		}
 		for (const n of s.notes) {
 			const slug = articleSlugs.get(n.vaultPath) as string;
 			const target: NoteTarget = {
@@ -311,7 +340,7 @@ export async function buildSite(
 			continue;
 		}
 		for (const file of markdownFiles) {
-			if (!file.startsWith(`${series.seriesPath}/`) || file === series.indexPath) {
+			if (!file.startsWith(`${series.seriesPath}/`) || file === series.indexPath || file.slice(series.seriesPath.length + 1).includes("/")) {
 				continue;
 			}
 			const raw = await source.readText(file);
@@ -327,12 +356,13 @@ export async function buildSite(
 	const embedRefs = new Set<string>();
 	const externalUrls = new Set<string>();
 	for (const s of selectedSeries) {
-		const sources = [
-			`${s.seriesPath}/index.md`,
-			...s.notes.map((n) => n.vaultPath),
+		const sources: Array<{ path: string; raw: string | null }> = [
+			{ path: `${s.seriesPath}/index.md`, raw: s.hasPage ? s.indexRaw : null },
 		];
-		for (const path of sources) {
-			const raw = await source.readText(path);
+		for (const n of s.notes) {
+			sources.push({ path: n.vaultPath, raw: await source.readText(n.vaultPath) });
+		}
+		for (const { raw } of sources) {
 			if (raw === null) {
 				continue;
 			}
@@ -405,16 +435,15 @@ export async function buildSite(
 			await recordWrite(`${buildRoot}/${relOut}`);
 		}
 
+		if (!s.hasPage) {
+			continue;
+		}
 		const indexSlug = articleSlugs.get(`${s.seriesPath}/index.md`) as string;
 		const indexRel = `${s.slug}/${indexSlug === "index" ? "index" : indexSlug}.html`;
-		const indexFm = parseArticleFrontmatter(
-			(await source.readText(s.seriesPath + "/index.md")) as string,
-			options.parseYaml,
-		);
 		await target.ensureDir(pageOutDir(indexRel));
 		const indexHtml = await renderNote({
 			notePath: `${s.seriesPath}/index.md`,
-			frontmatter: indexFm,
+			frontmatter: s.indexFm,
 			fallbackTitle: s.name,
 			relOut: indexRel,
 			config,
@@ -478,7 +507,9 @@ export async function buildSite(
 	if (config.indexed && !/noindex/i.test(config.robots)) {
 		const urls: string[] = [];
 		for (const s of loadedSeries) {
-			urls.push(`${config.publicBaseUrl}${encodePath(`${s.slug}/index.html`)}`);
+			if (s.hasPage) {
+				urls.push(`${config.publicBaseUrl}${encodePath(`${s.slug}/index.html`)}`);
+			}
 			for (const n of s.notes) {
 				const slug = articleSlugs.get(n.vaultPath) as string;
 				urls.push(`${config.publicBaseUrl}${encodePath(`${s.slug}/${slug}.html`)}`);
@@ -505,7 +536,9 @@ export async function buildSite(
 		warnings,
 		excludedDrafts: drafts,
 		excludedSnippetOnly: snippetOnly.filter((p) =>
-			selectedSeries.some((s) => p.startsWith(`${s.seriesPath}/`)),
+			selectedSeries.some(
+				(s) => p.startsWith(`${s.seriesPath}/`) && !p.slice(s.seriesPath.length + 1).includes("/"),
+			),
 		),
 		externalAssets: external
 			? [...external.virtualByUrl].flatMap(([url, virtual]) => {
@@ -515,7 +548,7 @@ export async function buildSite(
 			: [],
 		assets,
 		series: selectedSeries.map((s) => ({
-			name: s.name,
+			name: s.relPath,
 			articles: s.notes.map((n) => ({
 				title: n.frontmatter.title || n.baseName,
 				file: `${s.slug}/${articleSlugs.get(n.vaultPath)}.html`,
@@ -538,6 +571,44 @@ function manifestSourcesByTarget(
 	return m;
 }
 
+function folderListEntry(
+	folder: LoadedFolder,
+	all: LoadedFolder[],
+	relPrefix: string,
+	resolveNote: (t: string) => NoteTarget[] | "ambiguous",
+): SeriesListEntry {
+	if (folder.hasPage) {
+		return { title: folder.title, url: linkUrlFor(`${folder.slug}/index.html`, "", relPrefix), folder: true };
+	}
+	// No overview page of its own: show the folder as a heading with its contents below.
+	const items: Array<{ order: number | undefined; sortName: string; entry: SeriesListEntry }> = [
+		...folder.notes.map((n) => {
+			const t = resolveNote(n.vaultPath);
+			const target = Array.isArray(t) ? t[0] : null;
+			return {
+				order: n.frontmatter.order,
+				sortName: n.fileName,
+				entry: {
+					title: n.frontmatter.title || n.baseName,
+					url: target ? linkUrlFor(target.outputFile, "", relPrefix) : "#",
+				},
+			};
+		}),
+		...childFolders(all, folder.seriesPath).map((f) => ({
+			order: f.order,
+			sortName: f.name,
+			entry: folderListEntry(f, all, relPrefix, resolveNote),
+		})),
+	];
+	return {
+		title: folder.title,
+		folder: true,
+		children: items
+			.sort((a, b) => compareOrder(a.order, b.order, a.sortName, b.sortName))
+			.map((i) => i.entry),
+	};
+}
+
 function pushTarget(map: Map<string, NoteTarget[]>, key: string, t: NoteTarget): void {
 	const list = map.get(key.toLowerCase()) ?? [];
 	list.push(t);
@@ -550,7 +621,7 @@ interface RenderNoteArgs {
 	fallbackTitle: string;
 	relOut: string;
 	config: SiteConfig;
-	series: { name: string; slug: string; seriesPath: string; notes: LoadedNote[] };
+	series: LoadedFolder;
 	position: number | null;
 	isSeriesIndex?: boolean;
 	resolveNote: (t: string) => NoteTarget[] | "ambiguous";
@@ -559,12 +630,7 @@ interface RenderNoteArgs {
 	renderer: PageRenderer;
 	warn: (sourcePath: string, message: string) => void;
 	templateSet: { templateHtml: string };
-	loadedSeries: Array<{
-		name: string;
-		slug: string;
-		seriesPath: string;
-		notes: LoadedNote[];
-	}>;
+	loadedSeries: LoadedFolder[];
 	mainSite: MainSiteData | null;
 	siteStyles: SiteStylesResult | null;
 }
@@ -616,16 +682,26 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 	const title = frontmatter.title || fallbackTitle;
 
 	if (isSeriesIndex) {
-		const articles = series.notes.map((n) => {
-			const slug = resolveNote(n.vaultPath);
-			const t = Array.isArray(slug) ? slug[0] : null;
+		const noteEntries = series.notes.map((n) => {
+			const t = resolveNote(n.vaultPath);
+			const target = Array.isArray(t) ? t[0] : null;
 			return {
-				title: n.frontmatter.title || n.baseName,
-				url: t
-					? linkUrlFor(t.outputFile, "", relPrefix)
-					: "#",
+				order: n.frontmatter.order,
+				sortName: n.fileName,
+				entry: {
+					title: n.frontmatter.title || n.baseName,
+					url: target ? linkUrlFor(target.outputFile, "", relPrefix) : "#",
+				} as SeriesListEntry,
 			};
 		});
+		const folderEntries = childFolders(args.loadedSeries, series.seriesPath).map((f) => ({
+			order: f.order,
+			sortName: f.name,
+			entry: folderListEntry(f, args.loadedSeries, relPrefix, resolveNote),
+		}));
+		const articles = [...noteEntries, ...folderEntries]
+			.sort((a, b) => compareOrder(a.order, b.order, a.sortName, b.sortName))
+			.map((e) => e.entry);
 		const [withList, markerPresent] = replaceSeriesList(html, articles);
 		html = withList;
 		if (!markerPresent) {
@@ -636,7 +712,18 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 		}
 	}
 
-	const menu = buildMenu(config, args.loadedSeries, series, relPrefix);
+	const menu = buildMenu(config);
+	const navLayout = config.showSeriesIndex
+		? effectiveNavLayout(series, args.loadedSeries, config.navLayout)
+		: "none";
+	const navHtml = buildFolderNav({
+		folders: args.loadedSeries,
+		current: { seriesPath: series.seriesPath, isIndex: isSeriesIndex === true },
+		layout: navLayout,
+		relPrefix,
+	});
+	const navInBar = navLayout === "bar" ? navHtml : "";
+	const navInArticle = navLayout === "sidebar" ? navHtml : "";
 	const look = mergeLook(config.look, frontmatter.look);
 	const metaLine = config.includeMetaLine
 		? buildMetaLine(frontmatter.updated, frontmatter.body, look.readingTime === true)
@@ -683,15 +770,15 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 			warnHere("Die Vorlage hat kein <main>-Element; der Inhalt bekommt keinen Hauptseiten-Wrapper (Breite kommt dann nur aus style.css).");
 		}
 		menuRaw = `${renderSiteHeader(mainSite, canonical)}<script>${SITE_MENU_SCRIPT}</script>${bannerHtml("full")}`;
-		metaRaw = `${bannerHtml("content")}${menu}${metaLine}`;
+		metaRaw = `${bannerHtml("content")}${menu}${navInBar}${navInArticle}${metaLine}`;
 		if (mainSite.footerHtml) {
 			footerRaw = mainSite.footerHtml;
 		}
 		const prefix = relPrefix ? `${relPrefix}/` : "";
 		styleHrefs = (siteStyles?.hrefs ?? []).map((h) => (siteStyles?.mode === "copy" ? `${prefix}${h}` : h));
 	} else {
-		menuRaw = `${menu}${bannerHtml("full")}`;
-		metaRaw = `${bannerHtml("content")}${metaLine}`;
+		menuRaw = `${menu}${navInBar}${bannerHtml("full")}`;
+		metaRaw = `${bannerHtml("content")}${navInArticle}${metaLine}`;
 	}
 	const headExtra = buildHeadExtra({
 		styleHrefs,
@@ -701,6 +788,7 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 		backgroundImageUrl: backgroundUrl,
 		hasBanner: bannerUrl !== undefined,
 		usesImageText: html.includes("aip-imgtext"),
+		hasNav: navHtml !== "",
 	});
 
 	let page = replaceTemplatePlaceholders(templateHtml, {
@@ -732,12 +820,8 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 	return page;
 }
 
-function buildMenu(
-	config: SiteConfig,
-	loadedSeries: Array<{ name: string; slug: string; seriesPath: string }>,
-	current: { seriesPath: string },
-	relPrefix: string,
-): string {
+/** Links to the main domain and to the resource page (optional; the folder tree is built separately). */
+function buildMenu(config: SiteConfig): string {
 	const items: string[] = [];
 	if (config.domainHomeUrl) {
 		items.push(
@@ -749,21 +833,11 @@ function buildMenu(
 			`<a href="${escapeAttr(config.resourceUrl)}">${escapeHtml(config.resourceLabel)}</a>`,
 		);
 	}
-	if (config.showSeriesIndex) {
-		for (const s of loadedSeries) {
-			const href = linkUrlFor(`${s.slug}/index.html`, "", relPrefix);
-			const cls =
-				s.seriesPath === current.seriesPath
-					? ` class="aip-menu-item aip-menu-item--active"`
-					: ` class="aip-menu-item"`;
-			items.push(`<a${cls} href="${escapeAttr(href)}">${escapeHtml(s.name)}</a>`);
-		}
-	}
 	return `<nav class="aip-menu">${items.join("\n")}</nav>`;
 }
 
 function buildPrevNext(
-	series: { notes: LoadedNote[]; name: string; slug: string },
+	series: { notes: LoadedNote[]; name: string; slug: string; hasPage: boolean },
 	notePath: string,
 	resolveNote: (t: string) => NoteTarget[] | "ambiguous",
 	relPrefix: string,
@@ -783,10 +857,12 @@ function buildPrevNext(
 			);
 		}
 	}
-	const seriesIndexUrl = linkUrlFor(`${series.slug}/index.html`, "", relPrefix);
-	parts.push(
-		`<a class="aip-series-home" href="${escapeAttr(seriesIndexUrl)}">${escapeHtml(config.seriesIndexLabel)}</a>`,
-	);
+	if (series.hasPage) {
+		const seriesIndexUrl = linkUrlFor(`${series.slug}/index.html`, "", relPrefix);
+		parts.push(
+			`<a class="aip-series-home" href="${escapeAttr(seriesIndexUrl)}">${escapeHtml(config.seriesIndexLabel)}</a>`,
+		);
+	}
 	if (idx < series.notes.length - 1) {
 		const next = series.notes[idx + 1];
 		const t = resolveNote(next.vaultPath);

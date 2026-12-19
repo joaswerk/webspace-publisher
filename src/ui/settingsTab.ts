@@ -53,6 +53,16 @@ export class WebspacePublisherSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
+			.setName("Indexseiten automatisch anlegen")
+			.setDesc("Wenn ein Ordner mit Notizen unter _WebPublish/sites/ keine index.md hat, legt das Plugin eine an (nur neue Dateien, nie überschreiben). Geschieht beim Hineinziehen eines Ordners und vor jedem Export; neue Dateien stehen im Bericht.")
+			.addToggle((t) =>
+				t.setValue(this.plugin.settings.autoCreateIndexPages).onChange(async (v) => {
+					this.plugin.settings.autoCreateIndexPages = v;
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		new Setting(containerEl)
 			.setName("Vault-Exportpfad")
 			.setDesc("Gilt nur im Modus \"Vault-Ordner\" und mobil (Standard: _WebPublish/_build/).")
 			.addText((text) =>

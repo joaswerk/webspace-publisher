@@ -1,6 +1,7 @@
 import { PageLook } from "../config/siteConfig";
 import { escapeAttr } from "../util/html";
 import { IMAGE_TEXT_CSS } from "../render/imageText";
+import { NAV_CSS } from "./folderNav";
 import { SITE_MENU_CSS } from "./mainSite";
 
 /** Page value wins over site value, field by field (undefined never overrides). */
@@ -23,6 +24,7 @@ export interface HeadExtraArgs {
 	backgroundImageUrl?: string;
 	hasBanner: boolean;
 	usesImageText: boolean;
+	hasNav: boolean;
 }
 
 /** Everything inserted before `</head>`: main site stylesheets and the plugin's own small CSS. */
@@ -50,6 +52,9 @@ export function buildHeadExtra(a: HeadExtraArgs): string {
 		css.push(
 			`.aip-banner img{display:block;width:100%;height:auto}.aip-banner--content{margin:0 0 1rem}`,
 		);
+	}
+	if (a.hasNav) {
+		css.push(NAV_CSS);
 	}
 	if (a.usesImageText) {
 		css.push(IMAGE_TEXT_CSS);

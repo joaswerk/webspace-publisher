@@ -40,7 +40,7 @@ test("Bild-Link: Leerzeichen/Zeilenumbruch dazwischen und Code bleiben unveränd
 	assert.equal(linkImagePairs(keep), keep);
 });
 
-test("Lesezeit: Standard aus, nur mit lesezeit: true", () => {
+test("Lesezeit: Standard aus, nur mit reading_time: true", () => {
 	assert.equal(buildMetaLine(undefined, "ein zwei drei"), "");
 	assert.equal(buildMetaLine("2026-01-01", "x"), '<p class="aip-meta">Stand: 2026-01-01</p>');
 	assert.match(buildMetaLine(undefined, "x", true), /Min\. Lesezeit/);
@@ -54,14 +54,14 @@ test("_site.md: neue Felder, Standardwerte und Fehler", () => {
 	assert.equal(def.contentWidth, "");
 	assert.deepEqual(def.look, {});
 	const full = parseSiteConfig(
-		`---\n${base}hauptseite: "https://h.de/"\ncss_modus: "kopie"\ninhalt_breite: "1000px"\nbanner: "b.png"\nbanner_breite: "inhalt"\nhintergrund_farbe: "#eef"\nhintergrund_bild: "h.png"\nlesezeit: true\n---\n`,
+		`---\n${base}main_site: "https://h.de/"\ncss_mode: "copy"\ncontent_width: "1000px"\nbanner: "b.png"\nbanner_width: "content"\nbackground_color: "#eef"\nbackground_image: "h.png"\nreading_time: true\n---\n`,
 		"f",
 		yaml,
 	);
 	assert.equal(full.cssMode, "copy");
 	assert.equal(full.contentWidth, "1000px");
 	assert.deepEqual(full.look, { banner: "b.png", bannerWidth: "content", backgroundColor: "#eef", backgroundImage: "h.png", readingTime: true });
-	for (const bad of ['css_modus: "x"', 'inhalt_breite: "breit"', 'hintergrund_farbe: "url(x)"', 'banner_breite: "halb"', 'hauptseite: "ftp://x"']) {
+	for (const bad of ['css_mode: "x"', 'content_width: "breit"', 'background_color: "url(x)"', 'banner_width: "halb"', 'main_site: "ftp://x"']) {
 		assert.throws(() => parseSiteConfig(`---\n${base}${bad}\n---\n`, "f", yaml), /Ungültiges _site\.md/, bad);
 	}
 });

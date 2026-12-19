@@ -19,3 +19,5 @@ import "./uploadService.test";
 import "./mainSite.test";
 import "./imageText.test";
 import "./mainSiteBuild.test";
+import "./folderTree.test";
+import "./propertyDocs.test";

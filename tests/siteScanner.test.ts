@@ -32,7 +32,7 @@ test("scanSites: site folder with series but without _site.md is a clear error",
 test("scanSites: site folder with _site.md but without series is an error", () => {
 	assert.throws(
 		() => scanSites(md("_WebPublish/sites/leer/_site.md")),
-		/enthält keine Serie/,
+		/enthält keinen Unterordner mit Notizen/,
 	);
 });
 

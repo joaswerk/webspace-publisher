@@ -33,6 +33,8 @@ export interface WebspacePublisherSettings {
 	buildPathMode: "vault-default" | "downloads" | "custom";
 	/** Write a markdown report for every export to _WebPublish/_reports/. */
 	writeReports: boolean;
+	/** Create missing index.md files in site folders automatically (when folders are added and before exports). */
+	autoCreateIndexPages: boolean;
 	vaultBuildPath: string;
 	customBuildPath: string;
 	defaultTemplateDir: string;
@@ -53,7 +55,7 @@ export interface WebspacePublisherSettings {
 	snippetAssetBaseUrl: string;
 	/** Include a compact scoped <style> block in snippets. */
 	snippetIncludeStyle: boolean;
-	/** Last successfully read main website data per `hauptseite` URL (fallback when it is unreachable). */
+	/** Last successfully read main website data per `main_site` URL (fallback when it is unreachable). */
 	mainSiteCache: Record<string, MainSiteData>;
 }
 
@@ -61,6 +63,7 @@ export const DEFAULT_SETTINGS: WebspacePublisherSettings = {
 	settingsVersion: 2,
 	buildPathMode: "downloads",
 	writeReports: true,
+	autoCreateIndexPages: true,
 	vaultBuildPath: "_WebPublish/_build/",
 	customBuildPath: "",
 	defaultTemplateDir: "_WebPublish/_templates/default",

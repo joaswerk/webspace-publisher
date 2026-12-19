@@ -101,7 +101,7 @@ export async function prepareSiteStyles(
 		}
 		if (css === null) {
 			if (mode === "copy") {
-				warn(`css_modus "kopie": ${sheetUrl} wird nur verlinkt, weil der Download fehlschlug.`);
+				warn(`css_mode "copy": ${sheetUrl} wird nur verlinkt, weil der Download fehlschlug.`);
 			} else {
 				warn(`Stylesheet ${sheetUrl} wird verlinkt, konnte aber nicht auf fremde Hosts geprüft werden.`);
 			}

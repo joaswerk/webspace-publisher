@@ -126,22 +126,39 @@ export function neutralizeLocalUrls(
  * ordered links to non-draft articles (plan section 5.7). Missing marker means
  * no list is inserted. Returns [html, markerWasPresent].
  */
+export interface SeriesListEntry {
+	title: string;
+	/** Link target; absent for a folder heading without an overview page. */
+	url?: string;
+	/** Entry is a sub folder (not an article). */
+	folder?: boolean;
+	/** Entries below a folder heading. */
+	children?: SeriesListEntry[];
+}
+
+function renderEntries(entries: SeriesListEntry[], level: number): string {
+	const items = entries
+		.map((a) => {
+			const label = a.url
+				? `<a href="${escapeAttr(a.url)}">${escapeHtml(a.title)}</a>`
+				: `<strong>${escapeHtml(a.title)}</strong>`;
+			const kids = a.children && a.children.length ? `\n${renderEntries(a.children, level + 1)}` : "";
+			return `<li${a.folder ? ` class="aip-series-folder"` : ""}>${label}${kids}</li>`;
+		})
+		.join("\n");
+	return `<ul class="aip-series-list">\n${items}\n</ul>`;
+}
+
 export function replaceSeriesList(
 	html: string,
-	articles: Array<{ title: string; url: string }>,
+	articles: SeriesListEntry[],
 ): [string, boolean] {
 	if (!html.includes("SERIES_LIST")) {
 		return [html, false];
 	}
 	const paragraph = /<p\b[^>]*>\s*SERIES_LIST\s*<\/p>/;
-	const items = articles
-		.map(
-			(a) =>
-				`<li><a href="${escapeAttr(a.url)}">${escapeHtml(a.title)}</a></li>`,
-		)
-		.join("\n");
 	const list = articles.length
-		? `<ul class="aip-series-list">\n${items}\n</ul>`
+		? renderEntries(articles, 0)
 		: `<p class="aip-series-list aip-series-list--empty">Diese Serie enthält noch keine veröffentlichten Artikel.</p>`;
 	// A marker alone in a paragraph replaces the whole paragraph (no <ul> inside <p>).
 	return [
