@@ -1,6 +1,7 @@
 import esbuild from "esbuild";
 import process from "process";
 import builtins from "builtin-modules";
+import { copyFileSync } from "fs";
 
 const prod = process.argv[2] === "production";
 const test = process.argv[2] === "test";
@@ -55,8 +56,16 @@ const testContext = {
 
 const context = test ? testContext : prodContext;
 
+/** The files Obsidian needs next to main.js; always copied from the repo root so dist/ never goes stale. */
+function copyPluginFiles() {
+	for (const f of ["manifest.json", "styles.css"]) {
+		copyFileSync(f, `dist/${f}`);
+	}
+}
+
 if (prod) {
 	await esbuild.build(context);
+	copyPluginFiles();
 } else if (test) {
 	await esbuild.build(testContext);
 } else {
