@@ -51,7 +51,7 @@ test("_site.md: neue Felder, Standardwerte und Fehler", () => {
 	const def = parseSiteConfig(`---\n${base}---\n`, "f", yaml);
 	assert.equal(def.mainSiteUrl, "");
 	assert.equal(def.cssMode, "link");
-	assert.equal(def.contentWidth, "");
+	assert.equal(def.contentWidth, "720px");
 	assert.deepEqual(def.look, {});
 	const full = parseSiteConfig(
 		`---\n${base}main_site: "https://h.de/"\ncss_mode: "copy"\ncontent_width: "1000px"\nbanner: "b.png"\nbanner_width: "content"\nbackground_color: "#eef"\nbackground_image: "h.png"\nreading_time: true\n---\n`,

@@ -22,3 +22,4 @@ import "./mainSiteBuild.test";
 import "./folderTree.test";
 import "./propertyDocs.test";
 import "./manifest.test";
+import "./blankLines.test";

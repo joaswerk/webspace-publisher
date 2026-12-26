@@ -65,12 +65,18 @@ test("Hauptseite: fehlendes Menü ist ein Fehler", () => {
 test("Header: gleiche Struktur/IDs, aktive Seite und aktives Elternelement", () => {
 	const d = parseMainSite(MAIN_HTML, BASE);
 	const h = renderSiteHeader(d, "https://haupt.example/kurse/a.html");
-	assert.match(h, /^<header id="tpl-header"><div class="nav-box">/);
+	assert.match(h, /^<a href="#" id="wbk-mnav-button"/);
+	assert.match(h, /<header id="tpl-header"><div class="nav-box" id="nav-box"><nav>/);
+	assert.match(h, /<div id="wbk-anchoroffset"><\/div><\/div><\/header>$/);
+	// Same inner structure as the main site: text in span.txt, arrow button for items with sub menu.
+	assert.match(h, /<span class="txt">Kurs A<\/span>/);
+	assert.match(h, /<\/a><button class="expand"[^>]*><svg[^>]*>.*?<\/svg><\/button><ul class="sub">/);
+	assert.doesNotMatch(h, /<li><a[^>]*>[^<]*<\/a><button/);
 	assert.match(h, /<ul id="wbk-main-nav" class="wbk-nav">/);
 	assert.match(h, /<li class="hasChildren wbk-x activeParent"><a class="top"/);
-	assert.match(h, /<li class="active"><a href="https:\/\/haupt\.example\/kurse\/a\.html" aria-current="page">Kurs A/);
-	assert.doesNotMatch(h, /<li class="active"><a[^>]*>Start/);
-	assert.match(h, /Kurse &amp; Mehr/);
+	assert.match(h, /<li class="active"><a href="https:\/\/haupt\.example\/kurse\/a\.html" aria-current="page"><span class="txt">Kurs A/);
+	assert.doesNotMatch(h, /<li class="active"><a[^>]*><span class="txt">Start/);
+	assert.match(h, /<span class="txt">Kurse &amp; Mehr<\/span>/);
 	const other = renderSiteHeader(d, "https://anders.example/seite.html");
 	assert.doesNotMatch(other, /class="active/);
 	assert.doesNotThrow(() => renderSiteHeader(d, ""));
@@ -160,4 +166,14 @@ test("CSS kopie-Modus: Schriften kopiert, andere Verweise absolut", async () => 
 	assert.match(main, /url\("https:\/\/haupt\.example\/css\/img\/bg\.png"\)/);
 	assert.match(main, /@import "https:\/\/haupt\.example\/css\/extra\.css"/);
 	assert.equal(warns.length, 0);
+});
+
+test("Hauptseite: Body- und Inhaltsklassen werden übernommen (ohne Menüzustand)", () => {
+	const html = MAIN_HTML.replace("<body>", '<body class="wbk-mnav-opened wbk-no-logo wbk-has-mainnav">').replace(
+		'<div id="wbk-content">',
+		'<div id="wbk-content" class="ct cm">',
+	);
+	const d = parseMainSite(html, BASE);
+	assert.equal(d.bodyClass, "wbk-no-logo wbk-has-mainnav");
+	assert.equal(d.contentClass, "ct cm");
 });

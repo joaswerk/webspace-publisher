@@ -13,6 +13,8 @@ import {
 } from "../export/pagePipeline";
 import { PageRenderer, SourceIO, TargetIO } from "../export/siteBuilder";
 import { IMAGE_TEXT_CSS, prepareImageSyntax } from "../render/imageText";
+import { articleFeatureCss } from "../render/articleCss";
+import { preserveBlankLines } from "../render/blankLines";
 import { insertIntoHead } from "../site/pageChrome";
 import { replaceTemplatePlaceholders } from "../render/placeholder";
 import { BuildWarning, resolveWikilinksInSource } from "../render/linkResolver";
@@ -123,7 +125,7 @@ export async function buildShare(
 		warn: warnHere,
 	});
 	const rendered = await renderer.render(
-		resolveWikilinksInSource(prepareImageSyntax(fm.body), ctx),
+		resolveWikilinksInSource(prepareImageSyntax(preserveBlankLines(fm.body)), ctx),
 		notePath,
 		warnHere,
 	);
@@ -175,9 +177,8 @@ export async function buildShare(
 		},
 	});
 
-	const page = html.includes("aip-imgtext")
-		? insertIntoHead(pageRaw, `<style>${IMAGE_TEXT_CSS}</style>`)[0]
-		: pageRaw;
+	const extraCss = `${html.includes("aip-imgtext") ? IMAGE_TEXT_CSS : ""}${articleFeatureCss(html)}`;
+	const page = extraCss ? insertIntoHead(pageRaw, `<style>${extraCss}</style>`)[0] : pageRaw;
 
 	const folder = `${SHARE_ROOT}/s/${record.token}`;
 	const written: string[] = [];

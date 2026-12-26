@@ -104,9 +104,9 @@ export function buildFolderNav(args: {
 		return "";
 	}
 	return (
-		`<nav class="aip-nav aip-nav--${args.layout}" aria-label="Navigation">` +
+		`<div class="aip-nav aip-nav--${args.layout}" role="navigation" aria-label="Navigation">` +
 		`<details class="aip-navbox" open><summary>Navigation</summary><ul class="aip-tree">${tree}</ul></details>` +
-		`<script>${NAV_SCRIPT}</script></nav>`
+		`<script>${NAV_SCRIPT}</script></div>`
 	);
 }
 
@@ -116,6 +116,8 @@ export const NAV_SCRIPT = `(function(){var m=window.matchMedia('(min-width: 901p
 export const NAV_CSS = `.aip-nav{margin:0 0 1.25rem}
 .aip-tree,.aip-tree ul{list-style:none;margin:0;padding:0}
 .aip-tree li{position:relative}
+.aip-article .aip-tree,.aip-article .aip-tree ul{margin:0;padding:0}
+.aip-article .aip-tree li{margin:0}
 .aip-tree a,.aip-tree-heading{display:inline-block;padding:.3rem 0;text-decoration:none}
 .aip-tree-heading{cursor:default}
 .aip-tree-item--active>a{font-weight:700}

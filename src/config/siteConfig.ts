@@ -41,6 +41,9 @@ export interface SiteConfig {
 	indexed: boolean;
 }
 
+/** Reading width of the text area when a site sets no `content_width`. */
+export const DEFAULT_CONTENT_WIDTH = "720px";
+
 export type NavLayout = "bar" | "sidebar" | "none";
 
 function parseNavLayout(raw: unknown, problems?: string[]): NavLayout | undefined {
@@ -209,7 +212,7 @@ export function parseSiteConfig(
 		indexed: bool(data.indexed, true),
 		mainSiteUrl,
 		cssMode: cssModeRaw === "copy" ? "copy" : "link",
-		contentWidth: widthRaw,
+		contentWidth: widthRaw || DEFAULT_CONTENT_WIDTH,
 		look,
 		navLayout,
 	};

@@ -35,6 +35,11 @@ body {
 }
 .aip-meta { color: var(--aip-muted); font-size: 0.9rem; }
 .aip-article h1, .aip-article h2, .aip-article h3 { line-height: 1.3; }
+.aip-article p, .aip-article ul, .aip-article ol, .aip-article blockquote, .aip-article pre, .aip-article table, .aip-article figure { margin-top: 0; margin-bottom: 1em; }
+.aip-article h1, .aip-article h2, .aip-article h3, .aip-article h4, .aip-article h5, .aip-article h6 { margin-top: 1.6em; margin-bottom: 0.5em; }
+.aip-article > :first-child { margin-top: 0; }
+.aip-article ul, .aip-article ol { padding-left: 1.5em; }
+.aip-article li { margin: 0.25em 0; }
 .aip-article img { max-width: 100%; height: auto; }
 .aip-article blockquote {
   margin: 1rem 0;

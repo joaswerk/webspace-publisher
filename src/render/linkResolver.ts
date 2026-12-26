@@ -55,10 +55,48 @@ const IMAGE_SIZE_RE = /^\d+(x\d+)?$/;
  * Obsidian rewrites a plain `src` to a local app:// URL when an exported file with
  * that path already exists in the vault (export target inside the vault).
  */
-function imageHtml(assetUrl: string, alt: string, size: string): string {
+function imageHtml(assetUrl: string, alt: string, size: string, align: ImageAlign = ""): string {
 	const m = size.match(/^(\d+)(?:x(\d+))?$/);
 	const dims = m ? ` width="${m[1]}"${m[2] ? ` height="${m[2]}"` : ""}` : "";
-	return `<img data-aip-src="${escapeAttr(assetUrl)}" alt="${escapeAttr(alt)}"${dims}>`;
+	const cls = align ? ` class="aip-img-${align}"` : "";
+	return `<img data-aip-src="${escapeAttr(assetUrl)}" alt="${escapeAttr(alt)}"${dims}${cls}>`;
+}
+
+export type ImageAlign = "" | "left" | "center" | "right";
+
+const ALIGN_WORDS: Record<string, ImageAlign> = {
+	links: "left",
+	left: "left",
+	mitte: "center",
+	zentriert: "center",
+	center: "center",
+	rechts: "right",
+	right: "right",
+};
+
+/**
+ * Splits the part after the first `|` of an image embed into size, alignment and alt text:
+ * `300`, `300x200`, `mitte`/`rechts`/`links` (also `center`/`right`/`left`) in any order;
+ * everything else is the alt text.
+ */
+export function splitImageAlias(alias: string): { size: string; align: ImageAlign; alt: string } {
+	let size = "";
+	let align: ImageAlign = "";
+	const alt: string[] = [];
+	for (const raw of alias.split("|")) {
+		const token = raw.trim();
+		if (!token) {
+			continue;
+		}
+		if (IMAGE_SIZE_RE.test(token) && !size) {
+			size = token;
+		} else if (ALIGN_WORDS[token.toLowerCase()] !== undefined && !align) {
+			align = ALIGN_WORDS[token.toLowerCase()];
+		} else {
+			alt.push(token);
+		}
+	}
+	return { size, align, alt: alt.join(" ") };
 }
 
 /** Text token for a pending PDF embed; survives Obsidian's renderer (HTML comments may not). */
@@ -127,13 +165,10 @@ function rewriteMarkdownImages(text: string, ctx: LinkContext): string {
 		if (asset === null) {
 			return full;
 		}
-		// `![Alt|300](...)`: Obsidian's size syntax inside the label.
+		// `![Alt|300|mitte](...)`: Obsidian's size syntax plus alignment keywords inside the label.
 		const label = head.slice(2, -1);
-		const bar = label.lastIndexOf("|");
-		const sizePart = bar >= 0 ? label.slice(bar + 1).trim() : "";
-		return IMAGE_SIZE_RE.test(sizePart)
-			? imageHtml(asset, label.slice(0, bar).trim(), sizePart)
-			: imageHtml(asset, label, "");
+		const parts = splitImageAlias(label);
+		return imageHtml(asset, parts.alt, parts.size, parts.align);
 	});
 }
 
@@ -248,10 +283,10 @@ function resolveEmbed(
 		if (kind === "file") {
 			return linkHtml(asset, alias || name);
 		}
-		// `![[pic.png|300]]` / `![[pic.png|300x200]]`: the alias is a size, not alt text.
-		return IMAGE_SIZE_RE.test(alias)
-			? imageHtml(asset, name, alias)
-			: imageHtml(asset, alias || name, "");
+		// `![[pic.png|300]]`, `![[pic.png|300x200]]`, `![[pic.png|mitte]]`, `![[pic.png|rechts|300]]`:
+		// size and alignment keywords are not alt text.
+		const parts = splitImageAlias(alias);
+		return imageHtml(asset, parts.alt || name, parts.size, parts.align);
 	}
 	const resolved = ctx.resolveNote(noteRef);
 	if (resolved === "ambiguous") {

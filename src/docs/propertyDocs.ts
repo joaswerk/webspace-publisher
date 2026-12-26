@@ -22,7 +22,7 @@ export const PROPERTY_DOCS: PropDoc[] = [
 	{ name: "language", scope: ["site"], purpose: "Sprache der Seiten (HTML lang)", defaultValue: "de", example: "de" },
 	{ name: "main_site", scope: ["site"], purpose: "Adresse der Hauptwebsite: Menü, Footer und Stylesheets werden bei jedem Export von dort übernommen", defaultValue: "leer (aus)", example: "https://example.com/" },
 	{ name: "css_mode", scope: ["site"], purpose: "link = Stylesheets der Hauptseite verlinken; copy = CSS und Schriften in den Export kopieren (Stylesheets mit fremden Hosts werden nie übernommen)", defaultValue: "link", example: "copy" },
-	{ name: "content_width", scope: ["site"], purpose: "Inhaltsbreite überschreiben; ohne Angabe gilt die Breite der Hauptseite", defaultValue: "leer", example: "1000px" },
+	{ name: "content_width", scope: ["site"], purpose: "Breite des Textbereichs (Standard: feste Lesebreite)", defaultValue: "720px", example: "1000px" },
 	{ name: "nav_layout", scope: ["site", "folder"], purpose: "Ordnernavigation: bar = Leiste unter dem Hauptmenü, sidebar = Seitenleiste, none = keine. Im Index eines Ordners gilt es für diesen Ordner und alles darunter", defaultValue: "bar", example: "sidebar" },
 	{ name: "show_series_index", scope: ["site"], purpose: "Ordnernavigation anzeigen", defaultValue: "true", example: "true" },
 	{ name: "series_index_label", scope: ["site"], purpose: "Beschriftung des Links zur Ordnerübersicht unter den Artikeln", defaultValue: "Serienübersicht", example: "Übersicht" },

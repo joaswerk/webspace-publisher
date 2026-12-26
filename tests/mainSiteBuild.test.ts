@@ -72,7 +72,7 @@ test("Hauptseite: Seite hat Menü, Footer, Stylesheets, Wrapper und Skript", asy
 	assert.match(page, /<link rel="stylesheet" href="https:\/\/haupt\.example\/css\/font\.css\?v=11">/);
 	assert.match(page, /href="https:\/\/haupt\.example\/css\/main\.css\?v=12"/);
 	assert.doesNotMatch(page, /fremd\.example/);
-	assert.match(page, /<main class="aip-main"><div id="wbk-content"><div class="wbk-inner-content"><article>/);
+	assert.match(page, /<main class="aip-main"><div id="wbk-content" class="ct cm"><div class="wbk-inner-content"><div class="wbk-widget wbk-widget-text"><div class="wbk-widget-content wbk-widget-content-text"><div><article>/);
 	assert.match(page, /<script>\(function\(\)/);
 	assert.match(page, /<div id="wbk-footer">.*Datenschutz<\/a><\/div><\/div>/s);
 	assert.doesNotMatch(page, /projekt\.example|joaswerk\.de/, "Hauptseiten-Footer ersetzt den Standard-Footer");
@@ -80,7 +80,12 @@ test("Hauptseite: Seite hat Menü, Footer, Stylesheets, Wrapper und Skript", asy
 	assert.deepEqual(report.warnings.map((w) => w.message.replace(/:.*/, "")), [
 		"Stylesheets anderer Hosts auf der Hauptseite wurden ignoriert",
 	]);
-	assert.doesNotMatch(page, /--aip-max-width/, "Breite nicht festgeschrieben");
+	assert.match(page, /--aip-max-width:720px/, "feste Standardbreite 720 px");
+	assert.match(page, /body #wbk-content \.wbk-inner-content\{max-width:720px !important/, "Breite schlägt die Regel der Hauptseite");
+	assert.match(page, /<footer><div id="wbk-footer">/, "Footer in <footer>-Hülle");
+	assert.match(page, /<html lang="de" class="nojs">/);
+	assert.match(page, /<body class="wbk-mnav-closed [^"]*wbk-has-mainnav/, "Body-Klassen der Hauptseite");
+	assert.match(page, /id="wbk-mnav-button"/);
 });
 
 test("Hauptseite: Unterordner-Seite verlinkt style.css relativ, Kopie-Modus schreibt site-css", async () => {
@@ -115,7 +120,7 @@ test("Hauptseite nicht erreichbar: Cache oder Export ohne Menü mit Warnung", as
 test("ohne main_site: unverändert, Lesezeit aus, nur das kleine Navigations-Skript", async () => {
 	const { out } = await run(vault(""));
 	const page = out.text("s/r/a.html");
-	assert.match(page, /<header class="aip-header"><nav class="aip-menu">/);
+	assert.match(page, /<header class="aip-header"><div class="aip-menu"/);
 	assert.doesNotMatch(page, /Lesezeit|wbk-content/);
 	assert.equal((page.match(/<script/g) ?? []).length, 1, "nur das Navigations-Skript");
 });

@@ -98,7 +98,7 @@ test("Ordnerbaum: Seiten und Übersichten entstehen auch ohne index.md, verschac
 test("Navigation: verschachtelte Liste, aktiv/Eltern markiert, Standard Leiste", async () => {
 	const { out } = await run(vault(TREE));
 	const p = out.text("s/reihe-a/unter/02-tief.html");
-	assert.match(p, /<nav class="aip-nav aip-nav--bar"/);
+	assert.match(p, /<div class="aip-nav aip-nav--bar"/);
 	assert.match(p, /<li class="aip-tree-item aip-tree-item--parent aip-tree-item--has-children"><a href="\.\.\/\.\.\/reihe-a\/index\.html">Reihe A<\/a><ul>/);
 	assert.match(p, /<li class="aip-tree-item aip-tree-item--active aip-tree-item--has-children"><a href="\.\.\/\.\.\/reihe-a\/unter\/index\.html">Unter<\/a>/);
 	assert.match(p, /<li class="aip-tree-item"><a href="\.\.\/\.\.\/reihe-b\/index\.html">Reihe B<\/a><\/li>/);
@@ -126,8 +126,8 @@ test("overview: false -> keine Seite, Ordner nur als Überschrift, Inhalte bleib
 test("nav_layout: Site-Standard, Überschreiben im Index (vererbt), none", async () => {
 	const side = await run(vault(TREE, 'nav_layout: "sidebar"\n'));
 	const p = side.out.text("s/reihe-b/01-b.html");
-	assert.match(p, /<article><nav class="aip-nav aip-nav--sidebar"/);
-	assert.doesNotMatch(p, /<header class="aip-header"><nav class="aip-menu"><\/nav><nav class="aip-nav/);
+	assert.match(p, /<article><div class="aip-nav aip-nav--sidebar"/);
+	assert.doesNotMatch(p, /<header class="aip-header"><div class="aip-menu"[^>]*><\/div><div class="aip-nav/);
 
 	const mixed = await run(
 		vault({ ...TREE, "reihe-a/index.md": "---\ntitle: A\nnav_layout: none\n---\n\nSERIES_LIST\n" }, 'nav_layout: "sidebar"\n'),

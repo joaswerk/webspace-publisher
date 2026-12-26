@@ -211,3 +211,15 @@ test("externe URL wird nur umgeschrieben, wenn sie geladen wurde (nie auf gleich
 	assert.ok(out.includes("assets/a.9999eeee.png"), out);
 	assert.ok(out.includes("![](https://other.example.com/a.png)"), out);
 });
+
+test("Bildausrichtung per Schlüsselwort: mitte, rechts, links, auch mit Größe und Alt-Text", () => {
+	const { ctx } = withAssets({ "bild.png": "../assets/bild.1234abcd.png" });
+	const out = resolveWikilinksInSource(
+		"![[bild.png|mitte]] ![[bild.png|rechts|300]] ![[bild.png|Ein Foto|links]] ![Alt|center|200](bild.png)",
+		ctx,
+	);
+	assert.ok(out.includes('alt="bild.png" class="aip-img-center">'), out);
+	assert.ok(out.includes('alt="bild.png" width="300" class="aip-img-right">'), out);
+	assert.ok(out.includes('alt="Ein Foto" class="aip-img-left">'), out);
+	assert.ok(out.includes('alt="Alt" width="200" class="aip-img-center">'), out);
+});

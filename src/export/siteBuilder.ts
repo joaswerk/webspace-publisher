@@ -28,7 +28,17 @@ import { replaceSeriesList, SeriesListEntry } from "../render/postprocess";
 import { resolveTemplate, TemplateReader } from "../templates/templateResolver";
 import { escapeAttr, escapeHtml } from "../util/html";
 import { prepareImageSyntax } from "../render/imageText";
-import { loadMainSite, MainSiteCache, MainSiteData, renderSiteHeader, SITE_MENU_SCRIPT } from "../site/mainSite";
+import { articleFeatureCss } from "../render/articleCss";
+import { preserveBlankLines } from "../render/blankLines";
+import {
+	DEFAULT_BODY_CLASS,
+	DEFAULT_CONTENT_CLASS,
+	loadMainSite,
+	MainSiteCache,
+	MainSiteData,
+	renderSiteHeader,
+	SITE_MENU_SCRIPT,
+} from "../site/mainSite";
 import { buildFolderNav, childFolders, compareOrder, effectiveNavLayout, LoadedFolderRef } from "../site/folderNav";
 import { adaptTemplateForMainSite, buildHeadExtra, insertIntoHead, mergeLook } from "../site/pageChrome";
 import { prepareSiteStyles, SiteStylesResult } from "../site/siteStyles";
@@ -669,7 +679,7 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 		warn: warnHere,
 	});
 
-	const preprocessed = resolveWikilinksInSource(prepareImageSyntax(frontmatter.body), ctx);
+	const preprocessed = resolveWikilinksInSource(prepareImageSyntax(preserveBlankLines(frontmatter.body)), ctx);
 	const rendered = await renderer.render(preprocessed, notePath, warnHere);
 	let html = finalizeRenderedHtml(rendered, {
 		sourcePath: notePath,
@@ -764,7 +774,10 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 	let footerRaw = buildLegalFooter(config.impressumUrl, config.datenschutzUrl);
 	let styleHrefs: string[] = [];
 	if (mainSite) {
-		const adapted = adaptTemplateForMainSite(templateHtml);
+		const adapted = adaptTemplateForMainSite(templateHtml, {
+			bodyClass: mainSite.bodyClass || DEFAULT_BODY_CLASS,
+			contentClass: mainSite.contentClass || DEFAULT_CONTENT_CLASS,
+		});
 		templateHtml = adapted.html;
 		if (!adapted.wrapped) {
 			warnHere("Die Vorlage hat kein <main>-Element; der Inhalt bekommt keinen Hauptseiten-Wrapper (Breite kommt dann nur aus style.css).");
@@ -772,7 +785,8 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 		menuRaw = `${renderSiteHeader(mainSite, canonical)}<script>${SITE_MENU_SCRIPT}</script>${bannerHtml("full")}`;
 		metaRaw = `${bannerHtml("content")}${menu}${navInBar}${navInArticle}${metaLine}`;
 		if (mainSite.footerHtml) {
-			footerRaw = mainSite.footerHtml;
+			// The main site's footer background, height and margins sit on the <footer> element.
+			footerRaw = `<footer>${mainSite.footerHtml}</footer>`;
 		}
 		const prefix = relPrefix ? `${relPrefix}/` : "";
 		styleHrefs = (siteStyles?.hrefs ?? []).map((h) => (siteStyles?.mode === "copy" ? `${prefix}${h}` : h));
@@ -789,6 +803,7 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 		hasBanner: bannerUrl !== undefined,
 		usesImageText: html.includes("aip-imgtext"),
 		hasNav: navHtml !== "",
+		featureCss: articleFeatureCss(html),
 	});
 
 	let page = replaceTemplatePlaceholders(templateHtml, {
@@ -833,7 +848,7 @@ function buildMenu(config: SiteConfig): string {
 			`<a href="${escapeAttr(config.resourceUrl)}">${escapeHtml(config.resourceLabel)}</a>`,
 		);
 	}
-	return `<nav class="aip-menu">${items.join("\n")}</nav>`;
+	return `<div class="aip-menu" role="navigation" aria-label="Seitenlinks">${items.join("\n")}</div>`;
 }
 
 function buildPrevNext(
@@ -872,7 +887,7 @@ function buildPrevNext(
 			);
 		}
 	}
-	return `<nav class="aip-pager">${parts.join("\n")}</nav>`;
+	return `<div class="aip-pager" role="navigation" aria-label="Weiter lesen">${parts.join("\n")}</div>`;
 }
 
 export function seriesIndexFileName(seriesName: string): string {
