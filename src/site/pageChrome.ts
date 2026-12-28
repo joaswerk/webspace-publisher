@@ -38,7 +38,7 @@ export function buildHeadExtra(a: HeadExtraArgs): string {
 	const css: string[] = [];
 	if (a.mainSiteActive) {
 		css.push(
-			`.aip-main{max-width:none;margin:0;padding:1.5rem 0 3rem}.aip-article{padding:0 1rem}`,
+			`body .aip-main{max-width:none;margin:0;padding:1.5rem 0 3rem}body .aip-article{padding:0}`,
 			SITE_MENU_CSS,
 		);
 	}
