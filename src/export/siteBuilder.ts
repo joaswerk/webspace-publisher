@@ -80,6 +80,8 @@ export interface PageRenderer {
 		markdown: string,
 		sourcePath: string,
 		warn?: (message: string) => void,
+		/** Which vault notes may appear as embeds, at any depth; default: none. */
+		isPublished?: (path: string) => boolean,
 	): Promise<string>;
 }
 
@@ -715,7 +717,7 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 	});
 
 	const preprocessed = resolveWikilinksInSource(prepareImageSyntax(preserveBlankLines(frontmatter.body)), ctx);
-	const rendered = await renderer.render(preprocessed, notePath, warnHere);
+	const rendered = await renderer.render(preprocessed, notePath, warnHere, ctx.isExported);
 	let html = finalizeRenderedHtml(rendered, {
 		sourcePath: notePath,
 		warn: warnHere,

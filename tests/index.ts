@@ -25,3 +25,4 @@ import "./manifest.test";
 import "./blankLines.test";
 import "./comments.test";
 import "./privacyExport.test";
+import "./embedScope.test";

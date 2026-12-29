@@ -131,7 +131,7 @@ export function createPageContext(args: PageContextArgs): {
 		resolveNote: args.resolveNote,
 		isExported: (path) => {
 			const t = args.resolveNote(path);
-			return t !== "ambiguous" && t.length === 1;
+			return t !== "ambiguous" && t.length === 1 && t[0].path === path;
 		},
 		assetUrl: (target) => {
 			const found = args.assets.lookup.resolve(target);

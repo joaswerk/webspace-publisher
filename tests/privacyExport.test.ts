@@ -164,3 +164,24 @@ test("AVIF wird nicht exportiert, Videos mit Warnung", async () => {
 	assert.ok(report.warnings.some((w) => /NICHT exportiert/.test(w.message) && /avif/.test(w.message)));
 	assert.ok(report.warnings.some((w) => /Aufnahmeort/.test(w.message) && /mp4/.test(w.message)));
 });
+
+test("Der Renderer erfährt genau, welche Notizen als Einbettung erscheinen dürfen", async () => {
+	const io = vault({ "a/index.md": "SERIES_LIST", "a/n.md": "x", "a/m.md": "x", "a/e.md": "---\ndraft: true\n---\nx" });
+	const paths = [`${BASE}/a/n.md`, `${BASE}/a/m.md`, `${BASE}/a/index.md`, `${BASE}/a/e.md`, "m.md", "Privat/m.md", "m"];
+	const seen: boolean[][] = [];
+	const probe: PageRenderer = {
+		render: async (md, _path, _warn, isPublished) => {
+			seen.push(paths.map((p) => isPublished?.(p) ?? false));
+			return md;
+		},
+	};
+	const markdownFiles = [...io.files.keys()].filter((p) => p.endsWith(".md"));
+	await buildSite({ site: scanSites({ listMarkdownFiles: () => markdownFiles }).sites[0], markdownFiles, allFiles: markdownFiles }, io, new MemTarget(), probe, {
+		parseYaml: yaml,
+		legalDefaults: { impressum: "", datenschutz: "" },
+	});
+	assert.ok(seen.length >= 3);
+	for (const s of seen) {
+		assert.deepEqual(s, [true, true, true, false, false, false, false]);
+	}
+});
