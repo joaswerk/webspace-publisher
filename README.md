@@ -55,7 +55,7 @@ Bekannte Grenzen: Die Share-ID hängt am Notizpfad (Umbenennen = neuer Token); W
 
 Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serververwaltung/Löschen.
 
-## Neu in der nächsten Version (nur Fehlerkorrekturen)
+## Neu in 0.8.3 (nur Fehlerkorrekturen)
 
 - **Seitenbeschreibung:** enthält nur noch sichtbaren Text. Kommentare (`%%…%%`, `<!-- … -->`) und Linkziele samt Ordnerpfaden kommen nicht mehr hinein. Ein nicht richtig geschlossener Kommentar wird gemeldet.
 - **Dateien:** Exportiert wird nur, was auf der Seite sichtbar ist, nicht mehr, was nur in Kommentaren, Properties oder Codebeispielen steht.
