@@ -37,14 +37,31 @@ export function emptyManifest(target: string): UploadManifest {
 	return { version: 1, target, files: {} };
 }
 
-/** Parses a stored manifest. Anything unreadable or for another target counts as "nothing uploaded yet". */
+/**
+ * The manifest as it is stored on the server. Anyone who knows its address can read it, so it
+ * holds no server name, account or path; it always belongs to the folder it lies in.
+ */
+export function remoteManifestJson(manifest: UploadManifest): string {
+	const { target: _target, ...rest } = manifest;
+	return JSON.stringify(rest, null, 2);
+}
+
+/** True if a list on the server still names server, account and path (written up to 0.8.2). */
+export function revealsTarget(text: string | null): boolean {
+	return text !== null && /"target"\s*:/.test(text);
+}
+
+/**
+ * Parses a stored manifest. Anything unreadable or for another target counts as "nothing
+ * uploaded yet"; a manifest without a target belongs to the folder it was read from.
+ */
 export function parseManifest(text: string | null, target: string): UploadManifest {
 	if (!text) {
 		return emptyManifest(target);
 	}
 	try {
 		const data = JSON.parse(text) as Partial<UploadManifest> | null;
-		if (!data || data.version !== 1 || data.target !== target || typeof data.files !== "object" || !data.files) {
+		if (!data || data.version !== 1 || (data.target !== undefined && data.target !== target) || typeof data.files !== "object" || !data.files) {
 			return emptyManifest(target);
 		}
 		const files: Record<string, ManifestEntry> = {};

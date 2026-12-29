@@ -8,6 +8,8 @@ import {
 	manifestFileName,
 	parseManifest,
 	planUpload,
+	remoteManifestJson,
+	revealsTarget,
 } from "../src/upload/uploadPlan";
 import {
 	buildAtomicPutBatch,
@@ -198,4 +200,21 @@ test("Einstellungen: SFTP-Standardwerte und Prüfung des Ports", () => {
 	assert.deepEqual(mergeSettings({ sftp: { pinnedHosts: { "h:22": { entries: [] } } } }).sftp.pinnedHosts, {});
 	assert.equal(mergeSettings({ sftp: { port: 99999, host: " h " } }).sftp.port, 22);
 	assert.equal(mergeSettings({ sftp: { port: 2222, host: " h " } }).sftp.host, "h");
+});
+
+test("Upload-Liste auf dem Server nennt weder Server noch Konto noch Pfad", () => {
+	const target = "ssh-konto@host.example:/www/konto/site/";
+	const list = applyUploaded(emptyManifest(target), [{ rel: "a.html", size: 1, hash: "h" }], new Date(0));
+	const json = remoteManifestJson({ ...list, exportId: "e", pluginVersion: "v" });
+	assert.doesNotMatch(json, /konto|host\.example|\/www|target/);
+	assert.equal(revealsTarget(json), false);
+	assert.deepEqual(parseManifest(json, target).files, list.files);
+});
+
+test("Alte Upload-Liste wird weiter gelesen und als zu erneuern erkannt", () => {
+	const old = JSON.stringify(applyUploaded(emptyManifest("u@h:/x/"), [{ rel: "a.html", size: 1, hash: "h" }], new Date(0)));
+	assert.equal(revealsTarget(old), true);
+	assert.equal(revealsTarget(null), false);
+	assert.ok(parseManifest(old, "u@h:/x/").files["a.html"]);
+	assert.deepEqual(parseManifest(old, "u@h:/y/").files, {});
 });

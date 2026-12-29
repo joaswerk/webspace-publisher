@@ -77,6 +77,8 @@ import {
 	manifestFileName,
 	parseManifest,
 	planUpload,
+	remoteManifestJson,
+	revealsTarget,
 } from "./upload/uploadPlan";
 import { runSftp, SftpConfig, SpawnedProcess, validateSftpConfig } from "./upload/sftp";
 import {
@@ -1284,6 +1286,7 @@ interface ExportScope {
 				localRoot,
 				plan,
 				foreign,
+				renewList: revealsTarget(pre.remoteManifestText),
 				openReport: this.openReport,
 				run: async () => {
 					// The window may have been open for a while: a note can have become a draft meanwhile.
@@ -1303,7 +1306,7 @@ interface ExportScope {
 						next.exportId = exportId;
 						next.pluginVersion = this.manifest.version;
 						const json = JSON.stringify(next, null, 2);
-						await writeRemoteManifest(run.runner, lf, run.scratch, remoteBase, json, exportId.slice(-8).toLowerCase());
+						await writeRemoteManifest(run.runner, lf, run.scratch, remoteBase, remoteManifestJson(next), exportId.slice(-8).toLowerCase());
 						await vault.ensureDir(`${WEB_PUBLISH_ROOT}/_upload`);
 						await vault.writeText(manifestPath, json);
 						const pruned = this.pruneBackups(targetKey);
@@ -1404,9 +1407,12 @@ interface ExportScope {
 			if (pre.backedUp.length === 0) {
 				fs.rmSync(preRestoreDir, { recursive: true, force: true });
 			}
-			await uploadAtomic(runner, setDir, remoteBase, rels, suffix);
+			// The list goes back last and rewritten: older backups still name server, account and path.
+			await uploadAtomic(runner, setDir, remoteBase, rels.filter((r) => r !== REMOTE_MANIFEST_NAME), suffix);
 			const restored = lf.read(`${setDir}/${REMOTE_MANIFEST_NAME}`);
 			if (restored) {
+				const list = parseManifest(new TextDecoder().decode(restored), targetKey);
+				await writeRemoteManifest(runner, lf, scratch, remoteBase, remoteManifestJson(list), suffix);
 				const vault = new VaultIO(this.app.vault.adapter);
 				await vault.ensureDir(`${WEB_PUBLISH_ROOT}/_upload`);
 				await vault.writeText(`${WEB_PUBLISH_ROOT}/_upload/${manifestFileName(targetKey)}`, new TextDecoder().decode(restored));

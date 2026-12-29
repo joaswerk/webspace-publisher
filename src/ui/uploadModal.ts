@@ -11,6 +11,8 @@ export interface UploadModalInput {
 	plan: UploadPlan;
 	/** Files in the export folder that do not belong to the export; they are not uploaded. */
 	foreign: string[];
+	/** The list on the server still names server and account and is rewritten with this upload. */
+	renewList: boolean;
 	/** Runs the upload; resolves with a result text or throws with a message. */
 	run: () => Promise<{ summary: string; reportPath: string | null }>;
 	openReport: (path: string) => void;
@@ -39,6 +41,11 @@ export class UploadModal extends Modal {
 		contentEl.createEl("p", {
 			text: `${plan.added.length} neu, ${plan.changed.length} geändert, ${plan.unchanged.length} unverändert (werden übersprungen). Auf dem Server wird nichts gelöscht.`,
 		});
+		if (this.input.renewList) {
+			contentEl.createEl("p", {
+				text: "Die Upload-Liste auf dem Server enthält noch Servername, Kontokennung und Pfad. Sie wird dabei durch eine Fassung ohne diese Angaben ersetzt.",
+			});
+		}
 		this.renderList("Neu", plan.added.map((f) => f.rel));
 		this.renderList("Geändert", plan.changed.map((f) => f.rel));
 
@@ -46,8 +53,8 @@ export class UploadModal extends Modal {
 
 		const status = contentEl.createEl("p");
 		const buttons = contentEl.createDiv();
-		const go = buttons.createEl("button", { text: toSend === 0 ? "Nichts zu übertragen" : `${toSend} Datei(en) hochladen` });
-		go.disabled = toSend === 0;
+		const go = buttons.createEl("button", { text: toSend > 0 ? `${toSend} Datei(en) hochladen` : this.input.renewList ? "Upload-Liste erneuern" : "Nichts zu übertragen" });
+		go.disabled = toSend === 0 && !this.input.renewList;
 		const cancel = buttons.createEl("button", { text: "Schließen" });
 		cancel.addEventListener("click", () => this.close());
 		go.addEventListener("click", () => {
