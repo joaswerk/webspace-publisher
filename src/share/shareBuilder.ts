@@ -1,6 +1,7 @@
 import { buildAssetManifest, assetUrlFor, createAssetLookup } from "../assets/assetManager";
 import { parseArticleFrontmatter } from "../config/siteConfig";
 import { YamlParser } from "../config/frontmatter";
+import { ExportedFile, finishExport } from "../export/exportRecord";
 import { ValidationError } from "../errors";
 import {
 	buildLegalFooter,
@@ -10,6 +11,7 @@ import {
 	descriptionFrom,
 	finalizeRenderedHtml,
 	PageAssets,
+	UNCLEAR_COMMENT_WARNING,
 } from "../export/pagePipeline";
 import { PageRenderer, SourceIO, TargetIO } from "../export/siteBuilder";
 import { IMAGE_TEXT_CSS, prepareImageSyntax } from "../render/imageText";
@@ -56,6 +58,8 @@ export interface ShareBuildReport {
 	/** Folder of this share relative to the export root, e.g. "shares/s/<token>". */
 	folder: string;
 	written: string[];
+	/** Outdated files of an earlier export of this share that were removed locally. */
+	removed: string[];
 	warnings: BuildWarning[];
 	/** Things the user must know but that are not errors. */
 	notices: string[];
@@ -89,7 +93,7 @@ export async function buildShare(
 	const fm = parseArticleFrontmatter(input.noteRaw, options.parseYaml);
 	if (fm.draft) {
 		throw new ValidationError(
-			`"${notePath}" ist als Entwurf markiert (draft: true) und kann nicht freigegeben werden.`,
+			`"${notePath}" ist als Entwurf markiert (draft: ${fm.draftUnknown ?? "true"}) und kann nicht freigegeben werden.${fm.draftUnknown === undefined ? "" : " Unbekannte Werte zählen als Entwurf; zum Freigeben draft: false setzen."}`,
 		);
 	}
 
@@ -102,7 +106,7 @@ export async function buildShare(
 	const resolveNote = () => [] as [];
 
 	const refs = new Set<string>();
-	collectEmbeds(fm.body, resolveNote, lookup, refs);
+	collectEmbeds(fm.cautiousBody, resolveNote, lookup, refs);
 	const manifest = await buildAssetManifest(
 		refs,
 		lookup,
@@ -116,6 +120,9 @@ export async function buildShare(
 		urlFor: (r) => assetUrlFor(r.targetName, "", "assets"),
 	};
 	const warnHere = (m: string) => warn(notePath, m);
+	if (fm.unclearComment) {
+		warnHere(UNCLEAR_COMMENT_WARNING);
+	}
 	const { ctx, pdfTargets } = createPageContext({
 		sourcePath: notePath,
 		pdfEmbed: fm.pdfEmbed ?? false,
@@ -156,7 +163,7 @@ export async function buildShare(
 	);
 
 	const title = fm.title || (notePath.split("/").pop() as string).replace(/\.md$/i, "");
-	const description = descriptionFrom(fm.description, fm.body);
+	const description = descriptionFrom(fm.description, fm.cautiousBody);
 	const pageRaw = replaceTemplatePlaceholders(templateSet.templateHtml, {
 		TITLE: { escaped: title },
 		DESCRIPTION: { escaped: description },
@@ -205,11 +212,22 @@ export async function buildShare(
 		published.push({ source: r.sourcePath, target: r.targetName });
 	}
 
+	const current: Record<string, ExportedFile> = {};
+	for (const path of written) {
+		current[path.slice(folder.length + 1)] = { kind: "site" };
+	}
+	current["index.html"] = { kind: "page", source: notePath };
+	for (const a of published) {
+		current[`assets/${a.target}`] = { kind: "asset", source: a.source };
+	}
+	const removed = await finishExport(target, folder, current, { full: true });
+
 	return {
 		token: record.token,
 		url: record.url,
 		folder,
 		written,
+		removed,
 		warnings,
 		notices,
 		assets: published,

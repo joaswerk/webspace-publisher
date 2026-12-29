@@ -2,6 +2,7 @@ import { sha256Hex } from "../util/sha256";
 import { ValidationError } from "../errors";
 import { sanitizeSvg } from "../security/htmlSanitizer";
 import { stripExif } from "./exif";
+import { mediaKindOf } from "./fileTypes";
 
 export interface AssetRecord {
 	/** Vault source path. */
@@ -112,7 +113,7 @@ export function buildAssetManifest(
 					return;
 				}
 				let finalContent = content;
-				if (/\.(jpe?g|png|gif|webp|bmp|tiff?)$/i.test(vaultPath)) {
+				if (/\.(jpe?g|png|gif|webp|bmp|tiff?|avif)$/i.test(vaultPath)) {
 					const res = stripExif(content, vaultPath);
 					if (res.strippable) {
 						finalContent = res.bytes;
@@ -128,6 +129,11 @@ export function buildAssetManifest(
 						);
 						return;
 					}
+				} else if (mediaKindOf(vaultPath) === "video") {
+					warn(
+						vaultPath,
+						`Video "${vaultPath}" wird unverändert exportiert. Es kann den Aufnahmeort (GPS) enthalten; das Plugin kann ihn aus Videos nicht entfernen. Bitte vor dem Hochladen prüfen.`,
+					);
 				} else if (/\.svg$/i.test(vaultPath)) {
 					const original = new TextDecoder().decode(content);
 					const cleaned = sanitizeSvg(original);

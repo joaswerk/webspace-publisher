@@ -45,6 +45,8 @@ export const MD_IMAGE_RE =
 /** `[text](url)` that is not an image. Groups: 1 = prefix char, 2 = label, 3 = angle url, 4 = plain url. */
 export const MD_LINK_RE =
 	/(^|[^!\\])\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/gm;
+/** Separator inside links and images; in tables Obsidian writes it as `\|`. */
+export const PIPE_RE = /\\?\|/;
 const IMAGE_SIZE_RE = /^\d+(x\d+)?$/;
 
 /**
@@ -83,7 +85,7 @@ export function splitImageAlias(alias: string): { size: string; align: ImageAlig
 	let size = "";
 	let align: ImageAlign = "";
 	const alt: string[] = [];
-	for (const raw of alias.split("|")) {
+	for (const raw of alias.split(PIPE_RE)) {
 		const token = raw.trim();
 		if (!token) {
 			continue;
@@ -193,7 +195,7 @@ function rewriteMarkdownFileLinks(text: string, ctx: LinkContext): string {
 
 /** Link to an exported file; the URL is restored from data-aip-href after rendering (see imageHtml). */
 function linkHtml(assetUrl: string, label: string): string {
-	return `<a data-aip-href="${escapeAttr(assetUrl)}">${label}</a>`;
+	return `<a data-aip-href="${escapeAttr(assetUrl)}">${label.replace(/\\?\|/g, "&#124;")}</a>`;
 }
 
 function mediaHtml(kind: "audio" | "video", assetUrl: string, size: string): string {
@@ -209,7 +211,7 @@ function resolveWikilinksInText(source: string, ctx: LinkContext): string {
 		WIKILINK_RE,
 		(full, embed: string, innerRaw: string) => {
 			const isEmbed = embed === "!";
-			const parts = innerRaw.split("|");
+			const parts = innerRaw.split(PIPE_RE);
 			const targetRaw = parts[0].trim();
 			const alias = parts.length > 1 ? parts.slice(1).join("|").trim() : "";
 
@@ -321,7 +323,8 @@ export function linkUrlFor(
 }
 
 function escapeMarkdownLabel(label: string): string {
-	return label.replace(/([[\]])/g, "\\$1");
+	// An escaped pipe reads the same everywhere and does not split a table cell.
+	return label.replace(/([[\]|])/g, "\\$1");
 }
 
 export { escapeAttr };

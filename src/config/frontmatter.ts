@@ -47,6 +47,27 @@ export function str(value: unknown): string | undefined {
 	return undefined;
 }
 
+/**
+ * `draft` property. Only an empty value or false means "publish"; anything that is neither
+ * true nor false (`ja`, `yes`, `1`, a list …) counts as a draft and is returned as `unknown`
+ * so it can be reported: better a page too few online than a private one too many.
+ */
+export function parseDraft(value: unknown): { draft: boolean; unknown?: string } {
+	if (value === undefined || value === null || typeof value === "boolean") {
+		return { draft: value === true };
+	}
+	const text = typeof value === "string" ? value.trim() : JSON.stringify(value);
+	switch (text.toLowerCase()) {
+		case "":
+		case "false":
+			return { draft: false };
+		case "true":
+			return { draft: true };
+		default:
+			return { draft: true, unknown: text };
+	}
+}
+
 export function bool(value: unknown, fallback: boolean): boolean {
 	if (typeof value === "boolean") {
 		return value;

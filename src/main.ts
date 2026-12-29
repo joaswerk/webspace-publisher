@@ -45,6 +45,8 @@ import {
 	SourceIO,
 	TargetIO,
 } from "./export/siteBuilder";
+import { addSnippetFiles, ExportRecord, readRecord, withdrawnNotes } from "./export/exportRecord";
+import { parseDraft } from "./config/frontmatter";
 import { ObsidianPageRenderer } from "./render/obsidianRenderer";
 import { PreviewModal } from "./ui/previewModal";
 import { PublishError, ValidationError } from "./errors";
@@ -69,6 +71,7 @@ import { sha256Hex } from "./util/sha256";
 import { randomHex } from "./util/random";
 import {
 	applyUploaded,
+	collectExportFiles,
 	collectLocalFiles,
 	LocalDirIO,
 	manifestFileName,
@@ -105,6 +108,9 @@ interface UploadJob {
 	title: string;
 	localDirName: string;
 	absoluteRoot: string | null;
+	/** Export root, to read the record of what belongs to the export. */
+	exportTarget: TargetIO;
+	isShare: boolean;
 	host: string;
 	remoteBase: string;
 }
@@ -365,7 +371,7 @@ interface ExportScope {
 	/** One entry of a Publisher menu. */
 	private entriesForNote(path: string): MenuEntry[] {
 		const entries: MenuEntry[] = [];
-		const draft = this.app.metadataCache.getCache(path)?.frontmatter?.draft === true;
+		const { draft } = parseDraft(this.app.metadataCache.getCache(path)?.frontmatter?.draft);
 		if (this.currentSeriesScope(true, path) !== null) {
 			entries.push({ title: "Serie exportieren", icon: "upload-cloud", run: () => void this.exportCurrentSeries(path) });
 			entries.push({ title: "Site exportieren", icon: "upload-cloud", run: () => void this.exportCurrentSite(path) });
@@ -655,6 +661,13 @@ interface ExportScope {
 				await target.writeBinary(`${assetDir}/${a.name}`, a.content);
 				written.push(`${assetDir}/${a.name}`);
 			}
+			if (result.assets.length > 0 && assetDir !== "snippets/assets" && ctx) {
+				await addSnippetFiles(
+					target,
+					ctx.site.id,
+					result.assets.map((a) => ({ rel: `assets/${a.name}`, source: a.sourcePath })),
+				);
+			}
 			const slug = slugify(notePath.split("/").pop()?.replace(/\.md$/i, "") ?? "snippet");
 			await target.ensureDir("snippets");
 			await target.writeText(`snippets/${slug || "snippet"}.html`, result.html);
@@ -850,6 +863,7 @@ interface ExportScope {
 			const combined: BuildReport = {
 				siteId: reports.map((r) => r.siteId).join(", ") || label,
 				written: reports.flatMap((r) => r.written),
+				removed: reports.flatMap((r) => r.removed),
 				warnings: reports.flatMap((r) => r.warnings),
 				excludedDrafts: reports.flatMap((r) => r.excludedDrafts),
 				excludedSnippetOnly: reports.flatMap((r) => r.excludedSnippetOnly),
@@ -999,11 +1013,13 @@ interface ExportScope {
 			if (!ctx) {
 				throw new ValidationError("Die _site.md der Site konnte nicht gelesen werden.");
 			}
-			const { absolute } = this.resolveBuildRoot();
+			const { absolute, target } = this.resolveBuildRoot();
 			await (restore ? this.restoreUpload.bind(this) : this.startUpload.bind(this))({
 				title: `Site "${scope.site.id}" hochladen`,
 				localDirName: scope.site.id,
 				absoluteRoot: absolute,
+				exportTarget: target,
+				isShare: false,
 				host: ctx.config.remoteHost,
 				remoteBase: ctx.config.remotePath,
 			});
@@ -1034,11 +1050,13 @@ interface ExportScope {
 					'Kein Remote-Pfad für Freigaben gesetzt. Bitte in den Einstellungen unter "Freigaben (Share)" den Pfad auf dem Server eintragen.',
 				);
 			}
-			const { absolute } = this.resolveBuildRoot();
+			const { absolute, target } = this.resolveBuildRoot();
 			await (restore ? this.restoreUpload.bind(this) : this.startUpload.bind(this))({
 				title: `Share "${notePath.split("/").pop()?.replace(/\.md$/i, "") ?? ""}" hochladen`,
 				localDirName: `shares/s/${record.token}`,
 				absoluteRoot: absolute,
+				exportTarget: target,
+				isShare: true,
 				host: "",
 				remoteBase: `${normalizeRemoteDir(remote)}s/${record.token}/`,
 			});
@@ -1183,6 +1201,27 @@ interface ExportScope {
 		return old;
 	}
 
+	/** The record of the export to upload. Throws if there is none, or if it is outdated. */
+	private async currentExport(job: UploadJob): Promise<ExportRecord> {
+		const again = job.isShare
+			? 'Bitte die Notiz zuerst noch einmal mit "Als Share exportieren" exportieren.'
+			: 'Bitte zuerst noch einmal "Site exportieren" ausführen.';
+		const record = await readRecord(job.exportTarget, job.localDirName);
+		if (!record?.complete) {
+			throw new ValidationError(
+				`Es wird nichts hochgeladen: Für diesen Exportordner gibt es noch keine vollständige Liste, welche Dateien zum aktuellen Export gehören. ${again}`,
+			);
+		}
+		const vault = new VaultIO(this.app.vault.adapter);
+		const withdrawn = await withdrawnNotes(record, (p) => vault.readText(p), this.yamlParser(), job.isShare);
+		if (withdrawn.length > 0) {
+			throw new ValidationError(
+				`Es wird nichts hochgeladen: Diese Notizen sind seit dem Export Entwurf geworden, gelöscht, verschoben oder nicht mehr zur Veröffentlichung vorgesehen:\n- ${withdrawn.join("\n- ")}\n${again}`,
+			);
+		}
+		return record;
+	}
+
 	/** Checks everything, shows the preview and uploads only after confirmation. */
 	private async startUpload(job: UploadJob): Promise<void> {
 		if (!job.absoluteRoot) {
@@ -1197,6 +1236,7 @@ interface ExportScope {
 				`Es gibt noch nichts zum Hochladen: ${localRoot} existiert nicht. Bitte zuerst exportieren.`,
 			);
 		}
+		const record = await this.currentExport(job);
 		const pinned = await this.ensureHostKey(cfg);
 		const { runner, scratch, done } = this.makeRunner(cfg, pinned);
 		try {
@@ -1211,7 +1251,12 @@ interface ExportScope {
 					})),
 				read: (p) => new Uint8Array(fs.readFileSync(p)),
 			};
-			const files = collectLocalFiles(localRoot, io);
+			const { files, missing, foreign } = collectExportFiles(localRoot, Object.keys(record.files), io);
+			if (missing.length > 0) {
+				throw new ValidationError(
+					`Im Exportordner fehlen ${missing.length} Datei(en) des letzten Exports, zum Beispiel "${missing[0]}". Bitte zuerst neu exportieren.`,
+				);
+			}
 			const vault = new VaultIO(this.app.vault.adapter);
 			const manifestPath = `${WEB_PUBLISH_ROOT}/_upload/${manifestFileName(targetKey)}`;
 			// The manifest on the server is the truth about what is there (a wiped or new server, or
@@ -1229,6 +1274,7 @@ interface ExportScope {
 				added: plan.added.map((f) => f.rel),
 				changed: plan.changed.map((f) => f.rel),
 				unchanged: plan.unchanged.length,
+				foreign,
 			};
 			done();
 
@@ -1237,8 +1283,11 @@ interface ExportScope {
 				targetLabel: targetKey,
 				localRoot,
 				plan,
+				foreign,
 				openReport: this.openReport,
 				run: async () => {
+					// The window may have been open for a while: a note can have become a draft meanwhile.
+					await this.currentExport(job);
 					const run = this.makeRunner(cfg, pinned);
 					const lf = this.localFiles();
 					try {
@@ -1574,6 +1623,12 @@ class VaultIO implements SourceIO, TargetIO {
 		await this.adapter.writeBinary(this.abs(p), copy);
 	}
 
+	async remove(p: string): Promise<void> {
+		if (await this.exists(p)) {
+			await this.adapter.remove(this.abs(p));
+		}
+	}
+
 	async exists(p: string): Promise<boolean> {
 		return this.adapter.exists(this.abs(p));
 	}
@@ -1595,7 +1650,7 @@ class VaultIO implements SourceIO, TargetIO {
 }
 
 /**
- * Export target in a local folder outside the vault. Write-only; every path is
+ * Export target in a local folder outside the vault. Every path is
  * resolved below `root` and must not escape it.
  */
 class FsTargetIO implements TargetIO {
@@ -1629,6 +1684,15 @@ class FsTargetIO implements TargetIO {
 
 	async ensureDir(p: string): Promise<void> {
 		await nodeFs().promises.mkdir(this.full(p), { recursive: true });
+	}
+
+	async readText(p: string): Promise<string | null> {
+		const full = this.full(p);
+		return nodeFs().existsSync(full) ? nodeFs().promises.readFile(full, "utf8") : null;
+	}
+
+	async remove(p: string): Promise<void> {
+		await nodeFs().promises.rm(this.full(p), { force: true });
 	}
 
 	/** Creates the export root (Downloads mode only; custom folders must already exist). */

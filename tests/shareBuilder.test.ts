@@ -64,9 +64,9 @@ test("share: autarke Ausgabe unter s/<token>/ mit eigenem style.css und .htacces
 	assert.equal(out.text(`${FOLDER}/.htaccess`), SHARE_HTACCESS);
 	assert.match(SHARE_HTACCESS, /Options -Indexes/);
 	assert.match(SHARE_HTACCESS, /Header set X-Robots-Tag "noindex, nofollow"/);
-	// nothing is written outside the share folder
+	// nothing is written outside the share folder except the local record, which is never uploaded
 	for (const key of out.files.keys()) {
-		assert.ok(key.startsWith(`${FOLDER}/`), `Datei außerhalb des Share-Ordners: ${key}`);
+		assert.ok(key.startsWith(`${FOLDER}/`) || key.startsWith(".webspace-publisher/"), `Datei außerhalb des Share-Ordners: ${key}`);
 	}
 });
 

@@ -52,7 +52,7 @@ export const PROPERTY_DOCS: PropDoc[] = [
 	{ name: "order", scope: ["folder", "note"], purpose: "Reihenfolge (kleine Zahl zuerst); ohne Angabe alphabetisch", defaultValue: "leer", example: "2" },
 	// --- note ---
 	{ name: "description", scope: ["note", "folder"], purpose: "Kurzbeschreibung für Suchmaschinen", defaultValue: "Anfang des Textes", example: "Worum es geht" },
-	{ name: "draft", scope: ["note"], purpose: "true = Notiz wird nie exportiert", defaultValue: "false", example: "true" },
+	{ name: "draft", scope: ["note"], purpose: "true = wird nicht exportiert; andere Werte als true/false zählen als Entwurf und werden gemeldet", defaultValue: "false", example: "true" },
 	{ name: "slug", scope: ["note"], purpose: "Dateiname der exportierten Seite (ohne .html)", defaultValue: "aus dem Dateinamen", example: "einstieg" },
 	{ name: "updated", scope: ["note"], purpose: "Datum für die Zeile „Stand“", defaultValue: "leer", example: "2026-12-19" },
 	{ name: "snippet_only", scope: ["note"], purpose: "true = nur als Snippet nutzbar, nicht als Seite exportiert", defaultValue: "false", example: "true" },
@@ -107,11 +107,11 @@ Diese Datei wird vom Plugin erzeugt (Version ${version}) und über „Anleitung 
 
 1. **Ordner hineinziehen:** Jeder Ordner mit Notizen unter \`_WebPublish/sites/<site>/\` gehört zur Site, beliebig tief verschachtelt. Der Ordnerbaum ist die Navigation (Unterordner = Untermenü).
 2. **Indexseite:** Fehlt in einem Ordner die \`index.md\`, legt das Plugin eine an (beim Hineinziehen und vor jedem Export; neue Dateien stehen im Bericht). Von Hand: Rechtsklick auf den Ordner → „Indexseite anlegen“ oder Befehl „Fehlende Indexseiten anlegen“. Bestehende Dateien werden nie verändert. Eigener Text über der Zeile \`SERIES_LIST\` bleibt erhalten.
-3. **Ausschließen:** Ordner, deren Name mit \`%\` beginnt, werden nie exportiert (auch nicht alles darunter). Ebenso Notizen mit \`draft: true\`.
+3. **Ausschließen:** Ordner, deren Name mit \`%\` beginnt, werden nie exportiert (auch nicht alles darunter). Ebenso Notizen mit \`draft: true\`. In der \`index.md\` gilt das nur für die Übersichtsseite: Der Ordner bleibt als Überschrift im Menü, seine übrigen Notizen werden veröffentlicht. Andere Werte als \`true\` und \`false\` (zum Beispiel \`ja\`) zählen als Entwurf und stehen im Bericht. Kommentare (\`%%…%%\`) und Dateien, die nur darin oder in Properties stehen, werden nicht veröffentlicht.
 4. **Übersichtsseite abschalten:** In der \`index.md\` des Ordners \`overview: false\`. Der Ordner erscheint dann im Menü nur als Überschrift.
 5. **Reihenfolge:** \`order\` im Frontmatter (Notizen und Ordner-Index); ohne Angabe alphabetisch.
-6. **Exportieren:** Rechtsklick auf Notiz/Ordner oder Befehle „Aktuelle Serie/Site lokal exportieren“. Der Export löscht nie etwas.
-7. **Hochladen:** Befehl „Aktuelle Site hochladen (SFTP)“ mit Vorschau; ersetzte Serverdateien werden vorher gesichert.
+6. **Exportieren:** Rechtsklick auf Notiz/Ordner oder Befehle „Aktuelle Serie/Site lokal exportieren“. Der Export entfernt aus dem Exportordner nur Dateien, die das Plugin selbst erzeugt hat und die nicht mehr aktuell sind. Im Vault löscht er nichts.
+7. **Hochladen:** Befehl „Aktuelle Site hochladen (SFTP)“ mit Vorschau; ersetzte Serverdateien werden vorher gesichert. Hochgeladen wird nur, was zum letzten Export gehört. Ist eine Notiz seitdem Entwurf geworden, gelöscht oder verschoben, musst du zuerst neu exportieren. Auf dem Server wird nichts gelöscht.
 8. **Hauptwebsite anbinden:** \`main_site\` in der \`_site.md\` setzen. Menü, Footer und Stylesheets kommen dann von dort.
 9. **Bild neben Text:** Callout \`> [!bild-text]\` (oder \`> [!bild-text|rechts]\`): erstes Bild in einer Spalte, Text in der anderen.
 10. **Verlinktes Bild:** \`![](bild.png)[Text](https://ziel)\` direkt hintereinander ergibt ein anklickbares Bild.

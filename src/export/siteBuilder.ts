@@ -42,6 +42,7 @@ import {
 import { buildFolderNav, childFolders, compareOrder, effectiveNavLayout, LoadedFolderRef } from "../site/folderNav";
 import { adaptTemplateForMainSite, buildHeadExtra, insertIntoHead, mergeLook } from "../site/pageChrome";
 import { prepareSiteStyles, SiteStylesResult } from "../site/siteStyles";
+import { ExportedFile, finishExport, RecordTarget } from "./exportRecord";
 import {
 	buildLegalFooter,
 	buildMetaLine,
@@ -51,6 +52,7 @@ import {
 	encodePath,
 	finalizeRenderedHtml,
 	PageAssets,
+	UNCLEAR_COMMENT_WARNING,
 } from "./pagePipeline";
 
 /** Read-only access to the vault (notes, templates, assets, favicon). */
@@ -62,10 +64,14 @@ export interface SourceIO extends TemplateReader {
  * Write access to the export target. All paths are relative to the export
  * root that the implementation was created with (e.g. "<site-id>/style.css").
  */
-export interface TargetIO {
+export interface TargetIO extends RecordTarget {
 	writeText(path: string, content: string): Promise<void>;
 	writeBinary(path: string, content: Uint8Array): Promise<void>;
 	ensureDir(path: string): Promise<void>;
+	/** Null if the file does not exist. */
+	readText(path: string): Promise<string | null>;
+	/** Deletes one file; a missing file is not an error. */
+	remove(path: string): Promise<void>;
 }
 
 export interface PageRenderer {
@@ -96,6 +102,8 @@ export interface BuiltPage {
 export interface BuildReport {
 	siteId: string;
 	written: string[];
+	/** Outdated files of earlier exports that were removed from the export folder. */
+	removed: string[];
 	warnings: BuildWarning[];
 	excludedDrafts: string[];
 	/** Notes marked `snippet_only: true`; they are not published as site pages. */
@@ -220,6 +228,7 @@ export async function buildSite(
 
 	const loadedSeries: LoadedFolder[] = [];
 	const snippetOnly: string[] = [];
+	const draftNotes: Array<{ path: string; seriesPath: string; unknown: string | undefined; isIndex: boolean }> = [];
 
 	for (const series of site.series) {
 		const seriesSlug = fullSlugs.get(series.seriesPath) as string;
@@ -239,6 +248,7 @@ export async function buildSite(
 			}
 			const fm = parseArticleFrontmatter(raw, options.parseYaml);
 			if (fm.draft) {
+				draftNotes.push({ path: file, seriesPath: series.seriesPath, unknown: fm.draftUnknown, isIndex: false });
 				continue;
 			}
 			if (fm.snippetOnly) {
@@ -261,6 +271,9 @@ export async function buildSite(
 			throw new Error(`index.md des Ordners konnte nicht gelesen werden: "${series.indexPath}".`);
 		}
 		const indexFm = parseArticleFrontmatter(indexRaw, options.parseYaml);
+		if (indexFm.draft) {
+			draftNotes.push({ path: series.indexPath, seriesPath: series.seriesPath, unknown: indexFm.draftUnknown, isIndex: true });
+		}
 		notes.sort((a, b) =>
 			compareOrder(a.frontmatter.order, b.frontmatter.order, a.fileName, b.fileName),
 		);
@@ -272,7 +285,8 @@ export async function buildSite(
 			relPath: series.seriesPath.slice(site.sitePath.length + 1),
 			title: indexFm.title || series.name,
 			order: indexFm.order,
-			hasPage: indexFm.overview,
+			// A draft index.md has no page of its own; the folder stays a heading for its other notes.
+			hasPage: indexFm.overview && !indexFm.draft,
 			navLayout: indexFm.navLayout,
 			notes,
 			indexFm,
@@ -345,46 +359,36 @@ export async function buildSite(
 	}
 
 	const drafts: string[] = [];
-	for (const series of site.series) {
-		if (!selectedSeries.some((s) => s.seriesPath === series.seriesPath)) {
+	for (const d of draftNotes) {
+		if (!selectedSeries.some((s) => s.seriesPath === d.seriesPath)) {
 			continue;
 		}
-		for (const file of markdownFiles) {
-			if (!file.startsWith(`${series.seriesPath}/`) || file === series.indexPath || file.slice(series.seriesPath.length + 1).includes("/")) {
-				continue;
-			}
-			const raw = await source.readText(file);
-			if (raw === null) {
-				continue;
-			}
-			if (parseArticleFrontmatter(raw, options.parseYaml).draft) {
-				drafts.push(file);
-			}
+		drafts.push(d.path);
+		if (d.unknown !== undefined) {
+			warn(d.path, `draft: "${d.unknown}" ist weder true noch false. Die Notiz zählt vorsichtshalber als Entwurf und wird nicht exportiert. Zum Veröffentlichen draft: false setzen.`);
+		}
+		if (d.isIndex) {
+			warn(d.path, "Die Übersichtsseite ist ein Entwurf und wird nicht exportiert. Der Ordner erscheint im Menü nur als Überschrift, seine übrigen Notizen werden veröffentlicht.");
 		}
 	}
 
-	const embedRefs = new Set<string>();
-	const externalUrls = new Set<string>();
-	for (const s of selectedSeries) {
-		const sources: Array<{ path: string; raw: string | null }> = [
-			{ path: `${s.seriesPath}/index.md`, raw: s.hasPage ? s.indexRaw : null },
-		];
-		for (const n of s.notes) {
-			sources.push({ path: n.vaultPath, raw: await source.readText(n.vaultPath) });
-		}
-		for (const { raw } of sources) {
-			if (raw === null) {
-				continue;
-			}
-			collectEmbeds(raw, resolveNote, lookup, embedRefs, config.exportExternalAssets ? externalUrls : undefined);
-			const lookHere = mergeLook(config.look, parseArticleFrontmatter(raw, options.parseYaml).look);
-			for (const img of [lookHere.banner, lookHere.backgroundImage]) {
-				if (img) {
-					embedRefs.add(img);
+	/** Files (and external URLs) the published pages of these folders show. */
+	const collectReferences = (folders: LoadedFolder[], refs: Set<string>, urls?: Set<string>): void => {
+		for (const s of folders) {
+			for (const fm of [...(s.hasPage ? [s.indexFm] : []), ...s.notes.map((n) => n.frontmatter)]) {
+				collectEmbeds(fm.cautiousBody, resolveNote, lookup, refs, urls);
+				const lookHere = mergeLook(config.look, fm.look);
+				for (const img of [lookHere.banner, lookHere.backgroundImage]) {
+					if (img) {
+						refs.add(img);
+					}
 				}
 			}
 		}
-	}
+	};
+	const embedRefs = new Set<string>();
+	const externalUrls = new Set<string>();
+	collectReferences(selectedSeries, embedRefs, config.exportExternalAssets ? externalUrls : undefined);
 
 	const external = config.exportExternalAssets
 		? await downloadExternalAssets(externalUrls, options.externalFetcher, warn)
@@ -406,7 +410,9 @@ export async function buildSite(
 
 	const written: string[] = [];
 	const writtenSet = new Set<string>();
-	async function recordWrite(path: string): Promise<void> {
+	const exported: Record<string, ExportedFile> = {};
+	async function recordWrite(path: string, origin: ExportedFile = { kind: "site" }): Promise<void> {
+		exported[path.slice(buildRoot.length + 1)] = origin;
 		if (!writtenSet.has(path)) {
 			written.push(path);
 			writtenSet.add(path);
@@ -418,6 +424,8 @@ export async function buildSite(
 		return i === -1 ? buildRoot : `${buildRoot}/${relOut.slice(0, i)}`;
 	};
 
+	/** Folders whose overview page comes from a real index.md (not a generated one). */
+	const indexFiles = new Set(site.series.filter((s) => s.hasIndexFile).map((s) => s.seriesPath));
 	for (const s of selectedSeries) {
 		for (const n of s.notes) {
 			const slug = articleSlugs.get(n.vaultPath) as string;
@@ -442,7 +450,7 @@ export async function buildSite(
 				siteStyles,
 			});
 			await target.writeText(`${buildRoot}/${relOut}`, html);
-			await recordWrite(`${buildRoot}/${relOut}`);
+			await recordWrite(`${buildRoot}/${relOut}`, { kind: "page", source: n.vaultPath });
 		}
 
 		if (!s.hasPage) {
@@ -471,7 +479,10 @@ export async function buildSite(
 			siteStyles,
 		});
 		await target.writeText(`${buildRoot}/${indexRel}`, indexHtml);
-		await recordWrite(`${buildRoot}/${indexRel}`);
+		await recordWrite(`${buildRoot}/${indexRel}`, {
+			kind: "page",
+			...(indexFiles.has(s.seriesPath) ? { source: `${s.seriesPath}/index.md` } : {}),
+		});
 	}
 
 	const assetsDir = `${buildRoot}/assets`;
@@ -482,7 +493,7 @@ export async function buildSite(
 			continue;
 		}
 		await target.writeBinary(`${assetsDir}/${record.targetName}`, record.content);
-		await recordWrite(`${assetsDir}/${record.targetName}`);
+		await recordWrite(`${assetsDir}/${record.targetName}`, { kind: "asset", source: record.sourcePath });
 		assets.push({ source: record.sourcePath, target: record.targetName });
 	}
 
@@ -540,9 +551,30 @@ export async function buildSite(
 		await recordWrite(`${buildRoot}/sitemap.xml`);
 	}
 
+	// Remove own files that are no longer current. A partial export knows all valid pages, but
+	// not the exact files of the other folders: those stay as long as a published note uses them.
+	const full = input.onlySeriesPaths === undefined;
+	const validPages = new Set([...noteTargets.values()].map((t) => t.outputFile));
+	const usedSources = new Set<string>();
+	if (!full) {
+		const refs = new Set<string>();
+		collectReferences(loadedSeries, refs);
+		for (const ref of refs) {
+			lookup.resolve(ref).forEach((path) => usedSources.add(path));
+		}
+	}
+	const removed = await finishExport(target, buildRoot, exported, {
+		full,
+		keep: (rel, file) =>
+			file.kind === "page"
+				? validPages.has(rel)
+				: file.kind === "asset" && file.source !== undefined && (file.source.startsWith("external/") || usedSources.has(file.source)),
+	});
+
 	return {
 		siteId: site.id,
 		written,
+		removed: removed.map((rel) => `${buildRoot}/${rel}`),
 		warnings,
 		excludedDrafts: drafts,
 		excludedSnippetOnly: snippetOnly.filter((p) =>
@@ -670,6 +702,9 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 		urlFor: (record) => assetUrlFor(record.targetName, relPrefix, "assets"),
 	};
 	const warnHere = (message: string) => warn(notePath, message);
+	if (frontmatter.unclearComment) {
+		warnHere(UNCLEAR_COMMENT_WARNING);
+	}
 	const { ctx, pdfTargets } = createPageContext({
 		sourcePath: notePath,
 		pdfEmbed: frontmatter.pdfEmbed ?? config.pdfEmbed,
@@ -747,7 +782,10 @@ async function renderNote(args: RenderNoteArgs): Promise<string> {
 			? `${relPrefix}/${encodePath(config.favicon)}`
 			: encodePath(config.favicon)
 		: "";
-	const description = descriptionFrom(frontmatter.description, frontmatter.body);
+	const description = descriptionFrom(frontmatter.description, frontmatter.cautiousBody, (t) => {
+		const found = resolveNote(t);
+		return Array.isArray(found) && found.length === 1 ? found[0].title : null;
+	});
 
 	// Banner and background images (vault files, exported like other images).
 	const imageUrl = (path: string | undefined, what: string): string | undefined => {

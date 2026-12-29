@@ -47,10 +47,18 @@ export class PreviewModal extends Modal {
 		}
 
 		if (this.report.excludedDrafts.length > 0) {
-			contentEl.createEl("h3", { text: "Ausgeschlossene Entwürfe (draft: true)" });
+			contentEl.createEl("h3", { text: "Ausgeschlossene Entwürfe (draft)" });
 			const ul = contentEl.createEl("ul");
 			for (const d of this.report.excludedDrafts) {
 				ul.createEl("li", { text: d });
+			}
+		}
+
+		if (this.report.removed.length > 0) {
+			contentEl.createEl("h3", { text: "Aus dem Exportordner entfernt (nicht mehr aktuell)" });
+			const ul = contentEl.createEl("ul");
+			for (const f of this.report.removed) {
+				ul.createEl("li", { text: f });
 			}
 		}
 

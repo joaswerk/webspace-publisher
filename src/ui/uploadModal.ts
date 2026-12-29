@@ -9,6 +9,8 @@ export interface UploadModalInput {
 	targetLabel: string;
 	localRoot: string;
 	plan: UploadPlan;
+	/** Files in the export folder that do not belong to the export; they are not uploaded. */
+	foreign: string[];
 	/** Runs the upload; resolves with a result text or throws with a message. */
 	run: () => Promise<{ summary: string; reportPath: string | null }>;
 	openReport: (path: string) => void;
@@ -39,6 +41,8 @@ export class UploadModal extends Modal {
 		});
 		this.renderList("Neu", plan.added.map((f) => f.rel));
 		this.renderList("Geändert", plan.changed.map((f) => f.rel));
+
+		this.renderList("Wird nicht hochgeladen, gehört nicht zum Export", this.input.foreign);
 
 		const status = contentEl.createEl("p");
 		const buttons = contentEl.createDiv();

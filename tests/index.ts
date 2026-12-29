@@ -23,3 +23,5 @@ import "./folderTree.test";
 import "./propertyDocs.test";
 import "./manifest.test";
 import "./blankLines.test";
+import "./comments.test";
+import "./privacyExport.test";

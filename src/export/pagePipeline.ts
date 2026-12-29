@@ -1,5 +1,5 @@
 import { AssetLookup, AssetRecord } from "../assets/assetManager";
-import { LinkContext, MD_IMAGE_RE, MD_LINK_RE, NoteTarget } from "../render/linkResolver";
+import { LinkContext, mapOutsideCode, MD_IMAGE_RE, MD_LINK_RE, NoteTarget, PIPE_RE } from "../render/linkResolver";
 import { isExternalUrl, mediaKindOf } from "../assets/fileTypes";
 import {
 	findUnrenderedPluginBlocks,
@@ -9,6 +9,7 @@ import {
 	stripObsidianChrome,
 	wrapTables,
 } from "../render/postprocess";
+import { stripHtmlComments } from "../render/comments";
 import { transformImageTextCallouts } from "../render/imageText";
 import { sanitizeHtml } from "../security/htmlSanitizer";
 import { escapeAttr, escapeHtml, readingMinutes } from "../util/html";
@@ -17,6 +18,9 @@ import { escapeAttr, escapeHtml, readingMinutes } from "../util/html";
  * Pieces shared by every page type (site pages, shares, snippets): link
  * context, post-render clean-up pipeline and small HTML builders.
  */
+
+export const UNCLEAR_COMMENT_WARNING =
+	"Ein Kommentar (%% oder <!--) ist nicht oder erst in einem späteren Absatz geschlossen. Prüfe auf der Seite, ob dort Privates steht. In die Seitenbeschreibung kommt der Text nicht, und Dateien, die nur darin vorkommen, werden nicht exportiert.";
 
 export function encodePath(p: string): string {
 	return p
@@ -31,17 +35,24 @@ const WIKILINK_RE_ALL = /(!?)\[\[([^\][\n]+?)\]\]/g;
  * Collects the assets a source needs: wikilink embeds that are not notes,
  * markdown images, wikilinks/markdown links to exportable files (audio, video,
  * documents). External http(s) URLs go to `externalOut` (when given) instead.
+ * `source` must be the note text without frontmatter and comments; code is skipped here,
+ * so only files that are visible on the page are collected.
  */
 export function collectEmbeds(
-	raw: string,
+	source: string,
 	resolveNote: (t: string) => NoteTarget[] | "ambiguous",
 	lookup: AssetLookup,
 	out: Set<string>,
 	externalOut?: Set<string>,
 ): void {
+	let raw = "";
+	mapOutsideCode(source, (text) => {
+		raw += `${text}\n`;
+		return text;
+	});
 	for (const m of raw.matchAll(WIKILINK_RE_ALL)) {
 		const isEmbed = m[1] === "!";
-		const target = m[2].split("|")[0].split("#")[0].trim();
+		const target = m[2].split(PIPE_RE)[0].split("#")[0].trim();
 		if (!target) {
 			continue;
 		}
@@ -160,7 +171,7 @@ export function finalizeRenderedHtml(
 	// Obsidian would replace a real src that matches an already exported file in the
 	// vault with a local app:// URL. Restoring it before sanitizing keeps the sanitizer
 	// in charge of the final attribute.
-	let html = sanitizeHtml(rendered.replace(/(\s)data-aip-src=/g, "$1src=").replace(/(\s)data-aip-href=/g, "$1href="));
+	let html = sanitizeHtml(stripHtmlComments(rendered).replace(/(\s)data-aip-src=/g, "$1src=").replace(/(\s)data-aip-href=/g, "$1href="));
 	html = neutralizeLocalUrls(html, warn);
 	for (const lang of findUnrenderedPluginBlocks(html)) {
 		warn(
@@ -231,7 +242,34 @@ export function stripMarkdown(s: string): string {
 	return s.replace(/[#>*_`[\]!-]/g, " ").replace(/\s+/g, " ");
 }
 
-/** Plain-text excerpt for the meta description. */
-export function descriptionFrom(frontmatterDescription: string, body: string): string {
-	return frontmatterDescription || stripMarkdown(body.slice(0, 400)).trim().slice(0, 200);
+const baseName = (path: string): string => path.replace(/^.*\//, "").replace(/\.md$/i, "");
+
+/** What a reader sees of links, images and HTML: the label, never the target or its path. */
+export function visibleText(markdown: string, titleOf: (target: string) => string | null = () => null): string {
+	return markdown
+		.replace(/^[ \t>]*(?:```|~~~).*$/gm, "")
+		.replace(/!\[\[[^\]\n]*\]\]/g, "")
+		.replace(new RegExp(MD_IMAGE_RE.source, "g"), "")
+		.replace(/\[\[([^\][\n]+?)\]\]/g, (_full, inner: string) => {
+			const [target, ...alias] = inner.split(PIPE_RE);
+			const label = alias.join("|").trim();
+			if (label) {
+				return label;
+			}
+			const [note, ...headings] = target.split("#");
+			return headings.pop()?.replace(/^\^.*$/, "").trim() || titleOf(note.trim()) || baseName(note.trim());
+		})
+		.replace(/\[([^\]\n]*)\]\(\s*(?:<[^>\n]*>|[^)\s]*)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g, "$1")
+		.replace(/\[\^[^\]\n]+\]:?/g, "")
+		.replace(/^([ \t>]*)\[![^\]\n]*\][+-]?/gm, "$1")
+		.replace(/<\/?[a-zA-Z](?:"[^"]*"|'[^']*'|[^'">])*>/g, " ");
+}
+
+/** Plain-text excerpt for the meta description. `body` is the note text without comments. */
+export function descriptionFrom(
+	frontmatterDescription: string,
+	body: string,
+	titleOf?: (target: string) => string | null,
+): string {
+	return frontmatterDescription || stripMarkdown(visibleText(body, titleOf)).trim().slice(0, 200).trim();
 }
