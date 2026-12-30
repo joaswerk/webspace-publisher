@@ -56,3 +56,11 @@ export function removeUnpublishedEmbeds(
 		);
 	}
 }
+
+/** Obsidian puts the properties of embedded notes into the page, hidden by CSS only. */
+export function removeEmbeddedProperties(root: EmbedRoot): void {
+	const selector = ["pre.frontmatter", ".metadata-container"].map((s) => `${EMBED} ${s}`).join(", ");
+	for (const el of Array.from(root.querySelectorAll(selector))) {
+		el.remove();
+	}
+}

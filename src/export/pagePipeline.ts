@@ -85,11 +85,20 @@ export function collectEmbeds(
 		if (!imageOnly && mediaKindOf(url) === null) {
 			return;
 		}
+		let target = url;
 		try {
-			out.add(decodeURIComponent(url));
+			target = decodeURIComponent(url);
 		} catch {
-			out.add(url);
+			// Not percent-encoded: use it as written.
 		}
+		if (/\.md(#|$)/i.test(target)) {
+			const notes = resolveNote(target.split("#")[0]);
+			if (notes === "ambiguous" || notes.length > 0) {
+				// `![](Notiz.md)` embeds a published note, it is not a file.
+				return;
+			}
+		}
+		out.add(target);
 	};
 	for (const m of raw.matchAll(MD_IMAGE_RE)) {
 		add(m[2] ?? m[3] ?? "", true);

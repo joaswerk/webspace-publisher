@@ -185,3 +185,28 @@ test("Der Renderer erfährt genau, welche Notizen als Einbettung erscheinen dür
 		assert.deepEqual(s, [true, true, true, false, false, false, false]);
 	}
 });
+
+test("Notizen und Canvas werden nie als Originaldatei exportiert", async () => {
+	const io = vault({
+		"a/index.md": "SERIES_LIST",
+		"a/m.md": "offen",
+		"a/n.md": "![](Privat/Tagebuch.md) ![x](Mein%20Tag.md) ![](m.md) ![[Tafel.canvas]] ![](Tafel.canvas) ![[bild.png]]",
+	});
+	io.files.set("Privat/Tagebuch.md", "GEHEIM");
+	io.files.set("Privat/Mein Tag.md", "GEHEIM");
+	io.files.set("Privat/Tafel.canvas", "GEHEIM");
+	io.files.set("f/bild.png", png(1));
+	const { report, out } = await run(io);
+	const assets = [...out.files.keys()].filter((p) => p.startsWith("s/assets/"));
+	assert.equal(assets.length, 1);
+	assert.match(assets[0], /bild/);
+	const hits = report.warnings.filter((w) => /nicht als Datei exportiert/.test(w.message)).map((w) => w.sourcePath);
+	assert.deepEqual([...new Set(hits)].sort(), ["Privat/Mein Tag.md", "Privat/Tafel.canvas", "Privat/Tagebuch.md"]);
+	assert.ok(!report.warnings.some((w) => /m\.md" (ist|wurde)/.test(w.message)));
+});
+
+test("Eine früher als Datei exportierte Notiz gilt nicht mehr als Teil des Exports", () => {
+	const files = { "assets/tagebuch.1.md": { kind: "asset", snippet: true }, "assets/b.1.png": { kind: "asset", snippet: true } };
+	const record = parseRecord(JSON.stringify({ version: 1, complete: true, files }));
+	assert.deepEqual(Object.keys(record?.files ?? {}), ["assets/b.1.png"]);
+});

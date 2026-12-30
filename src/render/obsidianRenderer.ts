@@ -9,7 +9,7 @@ import {
 	getLinkpath,
 } from "obsidian";
 import { PageRenderer } from "../export/siteBuilder";
-import { removeUnpublishedEmbeds } from "./embedScope";
+import { removeEmbeddedProperties, removeUnpublishedEmbeds } from "./embedScope";
 
 const RENDER_TIMEOUT_MS = 5000;
 const POLL_MS = 50;
@@ -85,6 +85,7 @@ export class ObsidianPageRenderer implements PageRenderer {
 				isPublished,
 				(message) => warn?.(message),
 			);
+			removeEmbeddedProperties(el);
 			return el.innerHTML;
 		} catch (e) {
 			new Notice(`Rendering fehlgeschlagen für "${sourcePath}": ${String(e)}`);

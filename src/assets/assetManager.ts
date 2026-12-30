@@ -107,6 +107,10 @@ export function buildAssetManifest(
 				if (manifest.has(vaultPath)) {
 					return;
 				}
+				if (/\.(md|canvas)$/i.test(vaultPath)) {
+					warn(vaultPath, `"${vaultPath}" ist eine Notiz oder ein Canvas und wird nicht als Datei exportiert.`);
+					return;
+				}
 				const content = await readBinary(vaultPath);
 				if (!content) {
 					warn(vaultPath, `Datei "${vaultPath}" konnte nicht gelesen werden.`);

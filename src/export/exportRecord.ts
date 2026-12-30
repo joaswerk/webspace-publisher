@@ -36,6 +36,9 @@ function isSafeRel(rel: string): boolean {
 	return rel !== "" && !rel.startsWith("/") && !rel.includes("\\") && !rel.split("/").some((p) => p === "" || p === "." || p === "..");
 }
 
+/** Notes and canvases are never published as files; an entry for one makes nothing uploadable. */
+const ORIGINAL_NOTE_RE = /\.(md|canvas)$/i;
+
 /** Null if there is no readable record. Unsafe paths are dropped. */
 export function parseRecord(text: string | null): ExportRecord | null {
 	if (!text) {
@@ -48,7 +51,7 @@ export function parseRecord(text: string | null): ExportRecord | null {
 		}
 		const files: Record<string, ExportedFile> = {};
 		for (const [rel, f] of Object.entries(data.files)) {
-			if (f && isSafeRel(rel) && (f.kind === "page" || f.kind === "asset" || f.kind === "site")) {
+			if (f && isSafeRel(rel) && !ORIGINAL_NOTE_RE.test(rel) && (f.kind === "page" || f.kind === "asset" || f.kind === "site")) {
 				files[rel] = {
 					kind: f.kind,
 					...(typeof f.source === "string" ? { source: f.source } : {}),
