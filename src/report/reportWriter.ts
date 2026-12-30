@@ -35,8 +35,9 @@ export function formatSiteReport(report: BuildReport, target: string, label: str
 		`- Ziel: ${target}\n` +
 		`- ${report.written.length} Datei(en) geschrieben, ${report.warnings.length} Warnung(en)\n` +
 		list(`Warnungen (${report.warnings.length})`, report.warnings.map((w) => `${w.sourcePath}: ${w.message}`)) +
+		list("Aus dem Exportordner entfernt (nicht mehr aktuell)", report.removed ?? []) +
 		list("Neu angelegte Indexseiten (nur neue Dateien, nichts überschrieben)", report.createdIndexPages ?? []) +
-		list("Ausgeschlossene Entwürfe (draft: true)", report.excludedDrafts) +
+		list("Ausgeschlossene Entwürfe (draft)", report.excludedDrafts) +
 		list("Nur für Snippets (snippet_only: true)", report.excludedSnippetOnly) +
 		list(
 			"Extern geladene Dateien (export_external_assets)",
@@ -61,6 +62,7 @@ export function formatShareReport(
 		(extra.expiresAt ? `- expires_at: ${extra.expiresAt}\n` : "") +
 		`- Ziel: ${target}/${report.folder}\n` +
 		list("Hinweise", report.notices) +
+		list("Aus dem Exportordner entfernt (nicht mehr aktuell)", report.removed ?? []) +
 		list(`Warnungen (${report.warnings.length})`, report.warnings.map((w) => `${w.sourcePath}: ${w.message}`)) +
 		list("Geschriebene Dateien", report.written)
 	);
@@ -72,6 +74,8 @@ export interface UploadReportInput {
 	added: string[];
 	changed: string[];
 	unchanged: number;
+	/** Files in the export folder that do not belong to the export and are never uploaded. */
+	foreign?: string[];
 	uploaded: boolean;
 	failure?: string;
 	exportId?: string;
@@ -92,6 +96,7 @@ export function formatUploadReport(input: UploadReportInput, label: string, date
 		`- ${input.added.length} neu, ${input.changed.length} geändert, ${input.unchanged} unverändert (übersprungen)\n` +
 		"- Auf dem Server wird nichts gelöscht.\n" +
 		list("Neue Dateien", input.added) +
-		list("Geänderte Dateien", input.changed)
+		list("Geänderte Dateien", input.changed) +
+		list("Nicht hochgeladen, weil sie nicht zum Export gehören", input.foreign ?? [])
 	);
 }

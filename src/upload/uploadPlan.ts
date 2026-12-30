@@ -37,14 +37,31 @@ export function emptyManifest(target: string): UploadManifest {
 	return { version: 1, target, files: {} };
 }
 
-/** Parses a stored manifest. Anything unreadable or for another target counts as "nothing uploaded yet". */
+/**
+ * The manifest as it is stored on the server. Anyone who knows its address can read it, so it
+ * holds no server name, account or path; it always belongs to the folder it lies in.
+ */
+export function remoteManifestJson(manifest: UploadManifest): string {
+	const { target: _target, ...rest } = manifest;
+	return JSON.stringify(rest, null, 2);
+}
+
+/** True if a list on the server still names server, account and path (written up to 0.8.2). */
+export function revealsTarget(text: string | null): boolean {
+	return text !== null && /"target"\s*:/.test(text);
+}
+
+/**
+ * Parses a stored manifest. Anything unreadable or for another target counts as "nothing
+ * uploaded yet"; a manifest without a target belongs to the folder it was read from.
+ */
 export function parseManifest(text: string | null, target: string): UploadManifest {
 	if (!text) {
 		return emptyManifest(target);
 	}
 	try {
 		const data = JSON.parse(text) as Partial<UploadManifest> | null;
-		if (!data || data.version !== 1 || data.target !== target || typeof data.files !== "object" || !data.files) {
+		if (!data || data.version !== 1 || (data.target !== undefined && data.target !== target) || typeof data.files !== "object" || !data.files) {
 			return emptyManifest(target);
 		}
 		const files: Record<string, ManifestEntry> = {};
@@ -97,6 +114,54 @@ export interface LocalDirIO {
 	/** Entries of a directory; symbolic links must be reported with isSymlink = true. */
 	list(dir: string): Array<{ name: string; isDir: boolean; isSymlink: boolean }>;
 	read(path: string): Uint8Array;
+}
+
+export interface ExportFiles {
+	files: LocalFile[];
+	/** Belongs to the export but is not on disk. */
+	missing: string[];
+	/** Lies in the folder but does not belong to the export: never uploaded. */
+	foreign: string[];
+}
+
+/**
+ * The files of an export (`rels`, from the export record) with hash and size. macOS may show
+ * a name in another case or Unicode form than it was written, so names are compared tolerantly
+ * if there is no exact match. Symbolic links are never followed.
+ */
+export function collectExportFiles(root: string, rels: string[], io: LocalDirIO): ExportFiles {
+	const base = root.replace(/\/+$/, "");
+	const onDisk = new Set<string>();
+	const walk = (dir: string): void => {
+		for (const e of io.list(dir ? `${base}/${dir}` : base)) {
+			const rel = dir ? `${dir}/${e.name}` : e.name;
+			if (e.isSymlink || IGNORED_NAMES.has(e.name)) {
+				continue;
+			}
+			if (e.isDir) {
+				walk(rel);
+			} else {
+				onDisk.add(rel);
+			}
+		}
+	};
+	walk("");
+	const fold = (s: string): string => s.normalize("NFC").toLowerCase();
+	const folded = new Map([...onDisk].map((rel) => [fold(rel), rel]));
+	const used = new Set<string>();
+	const result: ExportFiles = { files: [], missing: [], foreign: [] };
+	for (const rel of [...rels].sort((a, b) => a.localeCompare(b))) {
+		const actual = onDisk.has(rel) ? rel : folded.get(fold(rel));
+		if (actual === undefined) {
+			result.missing.push(rel);
+			continue;
+		}
+		used.add(actual);
+		const bytes = io.read(`${base}/${actual}`);
+		result.files.push({ rel, size: bytes.length, hash: sha256Hex(bytes) });
+	}
+	result.foreign = [...onDisk].filter((rel) => !used.has(rel)).sort();
+	return result;
 }
 
 const IGNORED_NAMES = new Set([".DS_Store", "Thumbs.db"]);

@@ -8,7 +8,7 @@
  * - WebP: EXIF and XMP chunks are dropped, VP8X flags and RIFF size updated.
  * - GIF/BMP: no EXIF container; returned unchanged.
  *
- * Everything else (TIFF, damaged files, extension/signature mismatch) is
+ * Everything else (TIFF, AVIF, damaged files, extension/signature mismatch) is
  * reported as not strippable; the caller must not publish such files silently.
  */
 export interface ExifResult {

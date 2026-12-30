@@ -5,7 +5,7 @@ import { ValidationError } from "../errors";
 import { prepareImageSyntax } from "../render/imageText";
 import { BuildWarning, resolveWikilinksInSource } from "../render/linkResolver";
 import { replaceTemplatePlaceholders } from "../render/placeholder";
-import { collectEmbeds, createPageContext, finalizeRenderedHtml, PageAssets } from "./pagePipeline";
+import { collectEmbeds, createPageContext, finalizeRenderedHtml, PageAssets, UNCLEAR_COMMENT_WARNING } from "./pagePipeline";
 import { PageRenderer, SourceIO } from "./siteBuilder";
 
 export const SNIPPET_CLASS_PREFIX = "aip-snippet-";
@@ -95,7 +95,7 @@ export async function buildSnippet(
 	// A snippet is embedded elsewhere: relative links to other notes cannot work.
 	const resolveNote = () => [] as [];
 	const refs = new Set<string>();
-	collectEmbeds(fm.body, resolveNote, lookup, refs);
+	collectEmbeds(fm.cautiousBody, resolveNote, lookup, refs);
 	const manifest = await buildAssetManifest(
 		refs,
 		lookup,
@@ -125,6 +125,9 @@ export async function buildSnippet(
 		urlFor: (r) => `${normalizedBase}${assetUrlFor(r.targetName, "", "").replace(/^\//, "")}`,
 	};
 	const warnHere = (m: string) => warn(notePath, m);
+	if (fm.unclearComment) {
+		warnHere(UNCLEAR_COMMENT_WARNING);
+	}
 	const { ctx, pdfTargets } = createPageContext({
 		sourcePath: notePath,
 		pdfEmbed: fm.pdfEmbed ?? false,

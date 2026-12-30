@@ -1,5 +1,6 @@
 import { ValidationError } from "../errors";
-import { bool, parseFrontmatter, str, YamlParser } from "./frontmatter";
+import { bool, parseDraft, parseFrontmatter, str, YamlParser } from "./frontmatter";
+import { stripComments } from "../render/comments";
 
 export const DEFAULT_LEGAL_URLS = {
 	impressum: "https://joaswerk.de",
@@ -223,6 +224,8 @@ export interface ArticleFrontmatter {
 	description: string;
 	order: number | undefined;
 	draft: boolean;
+	/** Value of `draft` that is neither true nor false; the note then counts as a draft. */
+	draftUnknown: string | undefined;
 	slug: string;
 	updated: string | undefined;
 	pdfEmbed: boolean | undefined;
@@ -237,14 +240,21 @@ export interface ArticleFrontmatter {
 	overview: boolean;
 	/** Folder index pages: navigation layout for this folder and everything below (inherited). */
 	navLayout: NavLayout | undefined;
+	/** Note text without comments. */
 	body: string;
+	/** Like `body`, also without passages that may be a comment; for the description and the asset list. */
+	cautiousBody: string;
+	/** The text contains a comment that is not closed properly. */
+	unclearComment: boolean;
 }
 
 export function parseArticleFrontmatter(
 	raw: string,
 	parseYaml: YamlParser,
 ): ArticleFrontmatter {
-	const { data, body } = parseFrontmatter(raw, parseYaml);
+	const { data, body: fullBody } = parseFrontmatter(raw, parseYaml);
+	const comments = stripComments(fullBody);
+	const draft = parseDraft(data.draft);
 	const title = str(data.title) ?? "";
 	const orderRaw = data.order;
 	const order =
@@ -272,7 +282,8 @@ export function parseArticleFrontmatter(
 		title,
 		description: str(data.description) ?? "",
 		order,
-		draft: bool(data.draft, false),
+		draft: draft.draft,
+		draftUnknown: draft.unknown,
 		slug: str(data.slug) ?? "",
 		updated,
 		pdfEmbed:
@@ -283,6 +294,8 @@ export function parseArticleFrontmatter(
 		look: parsePageLook(data),
 		overview: bool(data.overview, true),
 		navLayout: parseNavLayout(data.nav_layout),
-		body,
+		body: comments.text,
+		cautiousBody: comments.cautious,
+		unclearComment: comments.unclear,
 	};
 }

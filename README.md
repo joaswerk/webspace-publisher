@@ -55,6 +55,19 @@ Bekannte Grenzen: Die Share-ID hängt am Notizpfad (Umbenennen = neuer Token); W
 
 Noch nicht implementiert (Phase 3–4): SFTP/FTPS-Upload, Manifest-Sync, Serververwaltung/Löschen.
 
+## Neu in 0.8.3 (nur Fehlerkorrekturen)
+
+- **Seitenbeschreibung:** enthält nur noch sichtbaren Text. Kommentare (`%%…%%`, `<!-- … -->`) und Linkziele samt Ordnerpfaden kommen nicht mehr hinein. Ein nicht richtig geschlossener Kommentar wird gemeldet.
+- **Dateien:** Exportiert wird nur, was auf der Seite sichtbar ist, nicht mehr, was nur in Kommentaren, Properties oder Codebeispielen steht.
+- **Entwürfe:** `draft: true` gilt auch in der `index.md` (die Übersichtsseite entfällt, der Ordner bleibt als Überschrift, seine übrigen Notizen erscheinen weiter). Andere Werte als `true` und `false` zählen als Entwurf und stehen im Bericht.
+- **Exportordner:** Der Export entfernt eigene, nicht mehr aktuelle Dateien. Welche das sind, steht in `.webspace-publisher/` neben den Exportordnern (wird nie hochgeladen). Fremde Dateien bleiben liegen und werden nicht hochgeladen. Nach dem Update ist einmal „Site exportieren“ nötig, bei Freigaben „Als Share exportieren“.
+- **Einbettungen:** Private Notizen und Entwürfe bleiben auch dann draußen, wenn sie in einer eingebetteten Notiz stecken (`Kurs` bettet `Übung` ein, `Übung` bettet `Tagebuch` ein). Der Bericht nennt sie. Notizen und Canvas-Dateien werden nie als Originaldatei exportiert, auch nicht über `![](Notiz.md)`. Properties eingebetteter Notizen stehen nicht mehr im Quelltext.
+- **Upload:** stoppt, wenn eine Notiz seit dem Export Entwurf geworden, gelöscht oder verschoben ist. Auf dem Server wird weiterhin nichts gelöscht.
+- **Upload-Liste auf dem Server** (`.publish-manifest.json`): enthält keinen Servernamen, keine Kontokennung und keinen Serverpfad mehr. Die alte Fassung wird beim nächsten Upload der Site bzw. der Freigabe ersetzt, auch wenn sonst nichts zu übertragen ist. Dateinamen, Prüfsummen, Größen und Uploadzeiten bleiben lesbar. Das Plugin sollte auf allen Rechnern aktualisiert werden: 0.8.2 schreibt die alten Angaben sonst wieder hinein.
+- **Standortdaten:** AVIF wird wie TIFF nicht exportiert (außer der unveränderte Export ist in den Einstellungen erlaubt), bei Videos warnt der Bericht.
+- **Sicherheitsfilter:** prüft nur noch innerhalb von HTML-Befehlen; Text wie „Kurs online = kostenlos“ bleibt vollständig.
+- **Tabellen:** Links und Bilder mit `\|` funktionieren.
+
 ## Neu in 0.8.0 (Ordnerbaum, Indexseiten, Anleitung)
 
 - **Ordnerbaum statt `index.md`-Pflicht:** Jeder Ordner mit Notizen unter `_WebPublish/sites/<site>/` gehört zur Site, beliebig tief verschachtelt. Ausgabepfade folgen dem Baum (`reihe-a/unter/seite.html`). Ordner mit `%` am Anfang und der Ordner `template/` werden nie exportiert; ebenso Notizen mit `draft: true`.
@@ -119,7 +132,7 @@ Hinweise: Das Menü-JavaScript ist klein und steckt in jeder Seite; ohne JavaScr
 
 ```bash
 npm install
-npm run test     # Typecheck + Tests (node:test, 159 Tests)
+npm run test     # Typecheck + Tests (node:test, 219 Tests)
 npm run lint     # ESLint
 npm run check    # Lint + Tests + Produktions-Build
 npm run build    # installierbares Bundle in dist/ (main.js, manifest.json, styles.css)

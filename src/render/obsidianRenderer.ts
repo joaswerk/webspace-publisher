@@ -6,8 +6,10 @@ import {
 	TFile,
 	Vault,
 	finishRenderMath,
+	getLinkpath,
 } from "obsidian";
 import { PageRenderer } from "../export/siteBuilder";
+import { removeEmbeddedProperties, removeUnpublishedEmbeds } from "./embedScope";
 
 const RENDER_TIMEOUT_MS = 5000;
 const POLL_MS = 50;
@@ -48,6 +50,7 @@ export class ObsidianPageRenderer implements PageRenderer {
 		markdown: string,
 		sourcePath: string,
 		warn?: (message: string) => void,
+		isPublished: (path: string) => boolean = () => false,
 	): Promise<string> {
 		const component = new Component();
 		component.load();
@@ -75,6 +78,14 @@ export class ObsidianPageRenderer implements PageRenderer {
 					`Eingebettete Inhalte in "${sourcePath}" waren nach ${RENDER_TIMEOUT_MS / 1000} s noch nicht vollständig geladen - Export an dieser Stelle möglicherweise unvollständig.`,
 				);
 			}
+			removeUnpublishedEmbeds(
+				el,
+				sourcePath,
+				(target, from) => this.app.metadataCache.getFirstLinkpathDest(getLinkpath(target), from)?.path ?? null,
+				isPublished,
+				(message) => warn?.(message),
+			);
+			removeEmbeddedProperties(el);
 			return el.innerHTML;
 		} catch (e) {
 			new Notice(`Rendering fehlgeschlagen für "${sourcePath}": ${String(e)}`);

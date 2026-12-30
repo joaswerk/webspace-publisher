@@ -90,6 +90,15 @@ export class MemTarget implements TargetIO {
 
 	async ensureDir(): Promise<void> {}
 
+	async readText(p: string): Promise<string | null> {
+		const v = this.files.get(p);
+		return typeof v === "string" ? v : null;
+	}
+
+	async remove(p: string): Promise<void> {
+		this.files.delete(p);
+	}
+
 	text(p: string): string {
 		const v = this.files.get(p);
 		assert.equal(typeof v, "string", `Datei fehlt im Export: ${p}`);
